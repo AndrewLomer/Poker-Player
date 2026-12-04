@@ -1,0 +1,25 @@
+street,facing,cls,n
+flop,facing bet,call,6160838
+flop,facing bet,fold,10262392
+flop,facing bet,raise,2051293
+flop,no bet,call,20505187
+flop,no bet,fold,20635
+flop,no bet,raise,12073358
+preflop,facing bet,call,28582902
+preflop,facing bet,fold,135744935
+preflop,facing bet,raise,26761081
+preflop,no bet,call,6343340
+preflop,no bet,fold,13720
+preflop,no bet,raise,1076773
+river,facing bet,call,1842342
+river,facing bet,fold,2777597
+river,facing bet,raise,458776
+river,no bet,call,7200175
+river,no bet,fold,14068
+river,no bet,raise,4153719
+turn,facing bet,call,3684552
+turn,facing bet,fold,4203862
+turn,facing bet,raise,861227
+turn,no bet,call,11386292
+turn,no bet,fold,6364
+turn,no bet,raise,6500553

@@ -1,0 +1,7 @@
+data/
+data.7z
+models/
+__pycache__/
+.pytest_cache/
+logs/
+content

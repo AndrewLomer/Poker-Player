@@ -1,0 +1,15 @@
+name: poker
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      - pokerkit
+      - pandas
+      - numpy
+      - pyarrow
+      - scikit-learn
+      - lightgbm
+      - jupyter
+      - ipykernel
