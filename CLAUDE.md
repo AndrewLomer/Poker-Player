@@ -7,7 +7,7 @@ public cash data is far easier to get.
 ## Environment
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 11 tests should pass.
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 14 tests should pass.
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -36,6 +36,15 @@ public cash data is far easier to get.
   positions and no dates: do not use.
 - `poker_player/features.py`: public-info features (no cards). `scripts/train_main.py`: LightGBM
   fold/call/raise model -> `models/main/`.
+- Player tendencies (`scripts/build_player_stats.py` -> `data/processed/player_stats_v1/`, 10 min):
+  VPIP, PFR, 3-bet, limp, fold-to-3-bet, c-bet, AF, hands_seen from EARLIER hands only, shrunk toward
+  the folder's pre-cutoff population rate (K = 10 or 5 opportunities). Player ids are per site x stakes
+  folder; time order = file number, then hand index (timestamps unused). Every dealt player comes
+  from the raw `players = [...]` line, so a BB who never acts (walks) is still an opponent: using
+  only decision rows would leak that everyone folded. Features: hero_*, opp_* (mean over opponents
+  not yet folded), vil_* (last aggressor still in, else the only opponent left).
+- `scripts/build_features.py` now writes `features_v3` (70 cols = v2's 46 + 24 player cols, 56 GB,
+  same rows/order as v2). `features_v2` is still needed to evaluate `models/main*` without players.
 
 ## Decisions made
 - Hidden cards: only ~14% of decisions have hole cards (showdowns), and none are folds.
@@ -55,6 +64,12 @@ public cash data is far easier to get.
 - EDA done (`scripts/eda.py` -> `reports/eda/`, see FINDINGS.md). Key: val/test period is skewed
   vs train (PS 29%->8%, iPoker 21%->32%, higher stakes), so report metrics per site/stakes;
   iPoker (~20% of rows, 32% of test) has no stack info; seat_count missing for 63% of rows.
-- Next: per-site/stakes slice metrics for the main model; iPoker stack lower bound; maybe 60M rows;
+- Player features: `models/main_10M_players` (features_v3) test log loss 0.6146 vs 0.6608 (-7.0%),
+  acc 72.95% vs 72.01%; preflop unraised -11.0%, BTN/SB -11.3%, 2-handed -7.6%
+  (`reports/eval/compare_main_10M_players.md`). Top features: hero_limp, hero_vpip.
+- Eval: `scripts/eval_main.py --model M --features F` -> `reports/eval/<model>/` (slices vs lookup table,
+  calibration). Calibration is good (ECE <= 0.3 pts). Weakest: preflop unopened spots (46% of loss,
+  only 6.7% better than table: needs cards), heads-up BTN/SB (0.846), BTN, 2-handed tables.
+- Next: iPoker stack lower bound; maybe 60M rows;
   card model on showdown decisions.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

@@ -205,3 +205,124 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
 
 def labels(df: pd.DataFrame) -> np.ndarray:
     return df["action"].astype(str).map(ACTION_TO_CLASS).to_numpy(dtype=np.int8)
+
+
+# ----------------------------------------------------------------------------- player tendencies
+# Per (hand, player) event counts. A stat is made / opportunities, both counted only over the
+# player's EARLIER hands, then shrunk toward the population rate with a prior of K opportunities:
+#   stat = (made + K * pop_rate) / (opportunities + K)
+# so a player with no history gets the population average. AF = postflop (bets + raises) / calls.
+EVENT_COLS = ["hands", "vpip", "pfr", "limp_opp", "limp", "tb_opp", "tb", "f3b_opp", "f3b",
+              "cb_opp", "cb", "agg", "calls"]
+STAT_DEF = {  # stat: (made, opportunities, K)
+    "vpip": ("vpip", "hands", 10), "pfr": ("pfr", "hands", 10), "threebet": ("tb", "tb_opp", 10),
+    "limp": ("limp", "limp_opp", 10), "fold_to_3bet": ("f3b", "f3b_opp", 5), "cbet": ("cb", "cb_opp", 5),
+    "af": ("agg", "calls", 5),
+}
+PLAYER_STATS = list(STAT_DEF) + ["hands_seen"]
+PLAYER_FEATURES = [f"{who}_{s}" for who in ("hero", "opp", "vil") for s in PLAYER_STATS]
+
+
+def hand_events(dec: pd.DataFrame) -> pd.DataFrame:
+    """Decision rows (in play order) -> one row per (hand_idx, player) that acted, with EVENT_COLS.
+
+    Needs hand_idx, player, position, street, action, raises_this_street, to_call_bb,
+    is_preflop_aggressor. raises_this_street counts raises before this decision (blinds excluded).
+    """
+    key = ["hand_idx", "player"]
+    d = dec[key].reset_index(drop=True).copy()
+    act = dec["action"].astype(str).to_numpy()
+    street = dec["street"].astype(str).to_numpy()
+    raises = dec["raises_this_street"].to_numpy()
+    pre, flop = street == "preflop", street == "flop"
+    aggressive = np.isin(act, ["bet", "raise"])
+
+    def first(mask: np.ndarray) -> np.ndarray:
+        """mask restricted to the first such row of each (hand, player)."""
+        idx = d[mask].drop_duplicates(key).index
+        out = np.zeros(len(d), dtype=bool)
+        out[idx] = True
+        return out
+
+    ev = pd.DataFrame(0, index=d.index, columns=EVENT_COLS, dtype=np.int16)
+    ev["hands"] = pre
+    ev["vpip"] = pre & np.isin(act, ["call", "bet", "raise"])
+    ev["pfr"] = pre & aggressive
+    first_pre = first(pre)
+    limp_opp = first_pre & (raises == 0) & (dec["position"].astype(str).to_numpy() != "BB")
+    ev["limp_opp"], ev["limp"] = limp_opp, limp_opp & (act == "call")
+    tb_opp = first(pre & (raises == 1))
+    ev["tb_opp"], ev["tb"] = tb_opp, tb_opp & aggressive
+    opened = d[pre & (raises == 0) & aggressive].drop_duplicates(key).assign(opener=True)
+    is_opener = d.merge(opened, on=key, how="left")["opener"].fillna(False).to_numpy(dtype=bool)
+    f3b_opp = first(pre & (raises == 2) & is_opener)
+    ev["f3b_opp"], ev["f3b"] = f3b_opp, f3b_opp & (act == "fold")
+    cb_opp = first(flop & dec["is_preflop_aggressor"].to_numpy(dtype=bool) & (raises == 0)
+                   & (dec["to_call_bb"].to_numpy() == 0))
+    ev["cb_opp"], ev["cb"] = cb_opp, cb_opp & (act == "bet")
+    ev["agg"] = ~pre & aggressive
+    ev["calls"] = ~pre & (act == "call")
+
+    out = pd.concat([d, ev], axis=1).groupby(key, sort=False)[EVENT_COLS].sum()
+    out[["hands", "vpip", "pfr"]] = out[["hands", "vpip", "pfr"]].clip(upper=1)
+    return out.astype(np.int16).reset_index()
+
+
+def population_rates(events: pd.DataFrame) -> dict[str, float]:
+    """Pooled made / opportunities for each stat (the shrinkage target)."""
+    s = events[EVENT_COLS].sum()
+    return {name: float(s[m] / s[o]) if s[o] > 0 else 0.0 for name, (m, o, _) in STAT_DEF.items()}
+
+
+def prior_stats(events: pd.DataFrame, pop: dict[str, float]) -> pd.DataFrame:
+    """events: one row per (hand, player), ALREADY in time order. Returns PLAYER_STATS per row from
+    that player's earlier rows only (the row's own hand is excluded), shrunk toward pop."""
+    counts = events[EVENT_COLS].astype(np.int32)
+    prior = counts.groupby(events["player"].to_numpy(), sort=False).cumsum() - counts
+    out = pd.DataFrame(index=events.index)
+    for name, (m, o, k) in STAT_DEF.items():
+        out[name] = ((prior[m] + k * pop[name]) / (prior[o] + k)).astype(np.float32)
+    out["hands_seen"] = prior["hands"].astype(np.float32)
+    return out
+
+
+def player_features(dec: pd.DataFrame, dealt: pd.DataFrame) -> pd.DataFrame:
+    """Tendency features for each decision row (index preserved).
+
+    dec: decision rows of ONE file in play order (hand_idx, player, action).
+    dealt: one row per (hand_idx, player) for EVERY player dealt in (also those who never acted,
+    e.g. the BB in a walk), with PLAYER_STATS from earlier hands (prior_stats).
+    hero_* = acting player; opp_* = mean over opponents not folded before this decision;
+    vil_* = the last bettor/raiser in the hand if still in and not hero, else the only opponent left.
+    """
+    key = ["hand_idx", "player"]
+    d = pd.DataFrame({"hand_idx": dec["hand_idx"].to_numpy(), "player": dec["player"].astype(str).to_numpy(),
+                      "action": dec["action"].astype(str).to_numpy()})
+    d["r"] = np.arange(len(d))
+    dl = dealt[key + PLAYER_STATS].copy()
+    dl["player"] = dl["player"].astype(str)
+    folds = d[d["action"] == "fold"].groupby(key)["r"].min().rename("fold_r").reset_index()
+    dl = dl.merge(folds, on=key, how="left")
+    dl["fold_r"] = dl["fold_r"].fillna(np.inf)
+
+    out = pd.DataFrame(index=dec.index)
+    hero = d[key].merge(dl, on=key, how="left")
+    for s in PLAYER_STATS:
+        out[f"hero_{s}"] = hero[s].to_numpy(np.float32)
+
+    pairs = d[["hand_idx", "player", "r"]].rename(columns={"player": "hero"}).merge(dl, on="hand_idx")
+    pairs = pairs[(pairs["player"] != pairs["hero"]) & (pairs["fold_r"] > pairs["r"])]
+    opp = pairs.groupby("r")[PLAYER_STATS].mean().reindex(d["r"])
+    for s in PLAYER_STATS:
+        out[f"opp_{s}"] = opp[s].to_numpy(np.float32)
+
+    aggr = d["player"].where(d["action"].isin(["bet", "raise"]))
+    last = aggr.groupby(d["hand_idx"]).shift(1).groupby(d["hand_idx"]).ffill()
+    pairs = pairs.assign(last=last.to_numpy()[pairs["r"].to_numpy()])
+    n_opp = pairs.groupby("r")["player"].transform("size")
+    vil = pairs[pairs["player"] == pairs["last"]]
+    alone = pairs[(n_opp == 1) & ~pairs["r"].isin(vil["r"])]
+    vil = pd.concat([vil, alone]).drop_duplicates("r").set_index("r").reindex(d["r"])
+    for s in PLAYER_STATS:
+        out[f"vil_{s}"] = vil[s].to_numpy(np.float32)
+    return out

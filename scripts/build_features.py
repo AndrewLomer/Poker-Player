@@ -6,9 +6,12 @@ Reads data/processed/decisions_v2 (only the needed columns, a chunk of files
 at a time, in a seeded random file order), assigns each row to train / val /
 test (see train_main.py), drops the rest, and appends to
 
-    data/processed/features_v2/{train,val,test}.X.f32   (rows x features, float32)
-    data/processed/features_v2/{train,val,test}.y.i8    (0 fold, 1 call, 2 raise)
-    data/processed/features_v2/meta.json                (columns, categories, row counts)
+    data/processed/features_v3/{train,val,test}.X.f32   (rows x features, float32)
+    data/processed/features_v3/{train,val,test}.y.i8    (0 fold, 1 call, 2 raise)
+    data/processed/features_v3/meta.json                (columns, categories, row counts)
+
+With --stats (default data/processed/player_stats_v1, from build_player_stats.py) the
+player-tendency columns (PLAYER_FEATURES) are appended; --stats "" leaves them out.
 
 Category columns are stored as their integer codes (NaN = missing). Because
 files are shuffled, the first N train rows are a random sample of files, so
@@ -34,17 +37,30 @@ sys.path.insert(0, str(ROOT))
 SPLITS = ["train", "val", "test"]
 
 
-def featurize(files: list[str], cutoff: str) -> dict:
+def featurize(files: list[str], cutoff: str, stats_dir: str = "") -> dict:
     """Worker: files -> {split: (X float32, y int8)} plus column info."""
     import pandas as pd
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    from poker_player.features import INPUT_COLUMNS, build_features, labels, player_bucket
+    from poker_player.features import INPUT_COLUMNS, build_features, labels, player_bucket, player_features
 
-    t = pa.concat_tables([pq.read_table(f, columns=INPUT_COLUMNS) for f in files], promote_options="permissive")
+    cols = INPUT_COLUMNS + (["hand_id"] if stats_dir else [])
+    tables, P = [], []
+    for f in files:
+        t = pq.read_table(f, columns=cols)
+        if stats_dir:  # per file: opponents and fold order are within one file's hands
+            dec = t.select(["hand_id", "player", "action"]).to_pandas()
+            dec["hand_idx"] = dec["hand_id"].str.rsplit("/", n=1).str[1].astype("int32")
+            dealt = pd.read_parquet(Path(stats_dir) / Path(f).parent.name / Path(f).name)
+            P.append(player_features(dec, dealt))
+            t = t.drop(["hand_id"])
+        tables.append(t)
+    t = pa.concat_tables(tables, promote_options="permissive")
     df = t.to_pandas()
-    del t
+    del t, tables
+    if stats_dir:
+        P = pd.concat(P, ignore_index=True)
     for c in ["player", "date", "position", "street", "board", "history", "site", "stakes", "action"]:
         df[c] = df[c].astype("category")
     n_read = len(df)
@@ -55,10 +71,15 @@ def featurize(files: list[str], cutoff: str) -> dict:
     split[(bucket >= 20) & ~late] = 0
     split[(bucket >= 10) & (bucket < 20) & late] = 1
     split[(bucket < 10) & late] = 2
-    df = df[split >= 0]
-    split = split[split >= 0]
+    keep = split >= 0
+    df = df[keep]
+    split = split[keep]
 
     X = build_features(df)
+    if stats_dir:
+        P = P[keep]
+        P.index = X.index
+        X = pd.concat([X, P], axis=1)
     y = labels(df)
     cat_cols = [c for c in X.columns if X[c].dtype.name == "category"]
     cats = {c: list(X[c].cat.categories) for c in cat_cols}
@@ -76,7 +97,8 @@ def featurize(files: list[str], cutoff: str) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--input", default="data/processed/decisions_v2")
-    ap.add_argument("--output", default="data/processed/features_v2")
+    ap.add_argument("--output", default="data/processed/features_v3")
+    ap.add_argument("--stats", default="data/processed/player_stats_v1", help='"" = no player features')
     ap.add_argument("--cutoff", default="2009-07-18")
     ap.add_argument("--chunk-files", type=int, default=40)
     ap.add_argument("--workers", type=int, default=6)
@@ -102,7 +124,8 @@ def main() -> None:
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         wave = args.workers * 2
         for w in range(0, len(chunks), wave):
-            for k, res in enumerate(pool.map(featurize, chunks[w: w + wave], [args.cutoff] * len(chunks[w: w + wave]))):
+            for k, res in enumerate(pool.map(featurize, chunks[w: w + wave], [args.cutoff] * len(chunks[w: w + wave]),
+                                              [args.stats] * len(chunks[w: w + wave]))):
                 if columns is None:
                     columns, categories = res["columns"], res["categories"]
                 assert res["columns"] == columns and res["categories"] == categories
@@ -121,7 +144,7 @@ def main() -> None:
 
     (out / "meta.json").write_text(json.dumps({
         "columns": columns, "categories": categories, "rows": counts, "decisions_read": n_read,
-        "cutoff": args.cutoff, "seed": args.seed, "files": len(files),
+        "cutoff": args.cutoff, "seed": args.seed, "files": len(files), "stats": args.stats,
     }, indent=2))
     print("Done.", counts)
 
