@@ -26,7 +26,7 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 50 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 80 tests should pass + 1 expected failure (API tests skip without models/).
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -313,4 +313,10 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
   DECISION (user, 2026-12-06): keep P(fold) = 0 when checking is free (costs 0.0026 nats/decision; cleaner play).
   With hero cards on shown hands (selected on later actions, so the action loss there is biased): size loss
   0.912 vs 0.921 public. Profiling found Predictor.reasons ran SHAP even for n_reasons=0 (0.35 s/call): fixed.
+- Spot-check tests (task 7.4, 2026-12-06): `tests/test_spots.py`, 30 tests on all 6 sites (100NL 6-max, unknown
+  players): premiums rarely fold preflop (AA < 2% unopened, < 10% vs a 3-bet), 72o folds > 80%, zero preflop
+  monotonicity violations, flop defence and river value-bet/fold behaviour follow hand strength, no folding when
+  checking is free. Bounds leave room around traj_v5_mono (measured values in comments); traj_v4 fails 13 of them.
+  KNOWN WEAKNESS (strict xfail `test_river_nuts_never_fold`): facing a 2/3-pot river bet on K8427, the nut straight
+  folds 6-15% and a set 6-10% (PS/IPN worst). Remove the xfail once a model fixes it.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).
