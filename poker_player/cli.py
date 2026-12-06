@@ -1,0 +1,184 @@
+"""Command line for the inference API (task 8.3): enter a spot, see what a 2009 online player would do.
+
+One shot (actions in PHH form, comma separated; see poker_player/predict.py):
+    python -m poker_player.cli predict --players 6 --stack 100 --stakes 100NLH \\
+        --actions "p3 f, p4 f, p5 cbr 3" --hero AhAd
+    python -m poker_player.cli predict --state spot.json --json        # a GameState as JSON
+    python -m poker_player.cli predict ... --samples 200                 # sample 200 decisions, show frequencies
+
+Interactive (build a hand action by action; the model's view is shown after each step):
+    python -m poker_player.cli play --players 6 --stack 100 --stakes 100NLH
+    > ?                 predict for the player to act        > p3 cbr 3   add an action
+    > hero AhKd         cards of the player to act           > d db Ks8h4d  deal the flop
+    > a                 let the model act (sampled)           > undo / reset / show / help / quit
+
+Reminder: players are in PHH order (small blind first, button last); heads-up p1 is the BIG blind. Amounts are
+chips; "cbr X" means bet/raise TO X on this street. For study and analysis, not live play.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections import Counter
+
+from poker_player.features import SITES, STAKES
+from poker_player.predict import GameState, Predictor
+
+BAR = 30
+
+
+def _bar(p: float) -> str:
+    return "#" * int(round(p * BAR))
+
+
+def format_decision(d, show_reasons: bool = True) -> str:
+    L = [f"p{d.player} ({d.position}) {d.street}, to call {d.to_call:g}"
+         + ("  [uses hero cards]" if d.used_cards else "")]
+    L.append(f"  -> {d.action}" + (f" {d.amount:g}" if d.amount is not None else "")
+             + (f"  ({d.size_bucket})" if d.size_bucket else ""))
+    L.append("  action:")
+    for k, v in d.action_probs.items():
+        L.append(f"    {k:<6} {v:6.1%} {_bar(v)}")
+    if d.sizes:
+        L.append(f"  size if {'raising' if d.to_call > 0 else 'betting'} (legal {d.legal['min_raise_to']:g}"
+                 f"-{d.legal['max_raise_to']:g}):")
+        for z in sorted(d.sizes, key=lambda z: z["raise_to"]):
+            L.append(f"    {z['bucket']:<20} to {z['raise_to']:<8g} {z['prob']:6.1%} {_bar(z['prob'])}")
+    if show_reasons and d.reasons:
+        L.append("  why (main model, log-odds toward the chosen action):")
+        for r in d.reasons:
+            L.append(f"    {r['contribution']:+.3f}  {r['feature']} = {r['value']}")
+    L.append(f"  models: action {d.models['action']}; size {d.models['size']}")
+    return "\n".join(L)
+
+
+def _base(a) -> dict:
+    players = [{"stack": s} for s in a.stacks] if a.stacks else [{"stack": a.stack}] * a.players
+    return dict(site=a.site, stakes=a.stakes, big_blind=a.bb, small_blind=a.sb if a.sb is not None else a.bb / 2,
+                ante=a.ante, players=players)
+
+
+def _state(a) -> GameState:
+    if a.state:
+        return GameState(**json.loads(open(a.state).read()))
+    acts = [x.strip() for x in (a.actions or "").split(",") if x.strip()]
+    return GameState(**_base(a), actions=acts, hero_cards=a.hero)
+
+
+def cmd_predict(a, P: Predictor) -> int:
+    s = _state(a)
+    if a.samples:
+        ds = [P.predict(s, mode="sample", seed=a.seed + i, n_reasons=0) for i in range(a.samples)]
+        c = Counter((d.action, d.amount) for d in ds)
+        if a.json:
+            print(json.dumps([{"action": k[0], "amount": k[1], "count": n} for k, n in c.most_common()], indent=2))
+        else:
+            print(f"{a.samples} sampled decisions:")
+            for (act, amt), n in c.most_common():
+                print(f"  {act:<6} {'' if amt is None else f'{amt:g}':<8} {n / a.samples:6.1%} {_bar(n / a.samples)}")
+        return 0
+    d = P.predict(s, mode=a.mode, seed=a.seed, n_reasons=a.reasons)
+    print(d.model_dump_json(indent=2) if a.json else format_decision(d, a.reasons > 0))
+    return 0
+
+
+HELP = """  ?            predict for the player to act       a          let the model act (sampled) and add it
+  pN f|cc|cbr X  add an action                       d db Xx..  deal board cards
+  hero AhKd    hole cards of the player to act (cleared after each action; 'hero -' to clear)
+  undo         remove the last action                show       list actions        reset   new hand
+  argmax|sample  prediction mode                    help       this text           quit"""
+
+
+def cmd_play(a, P: Predictor) -> int:
+    base, acts, hero, mode = _base(a), [], a.hero, a.mode
+    GameState(**base, hero_cards=hero)                                  # bad table options: fail now
+    print(f"{len(base['players'])} players, {base['stakes']} ({base['site']}); p1 = small blind"
+          + (" (heads-up: p1 = BIG blind)" if len(base["players"]) == 2 else "") + ". 'help' for commands.")
+    while True:
+        try:
+            line = input(f"[{len(acts)} actions{', hero ' + hero if hero else ''}] > ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return 0
+        if not line:
+            continue
+        cmd = line.split()
+        try:
+            if cmd[0] in ("quit", "exit", "q"):
+                return 0
+            if cmd[0] == "help":
+                print(HELP)
+            elif cmd[0] == "show":
+                print("  " + (", ".join(acts) or "(no actions)"))
+            elif cmd[0] == "reset":
+                acts, hero = [], None
+            elif cmd[0] == "undo":
+                acts = acts[:-1]
+                print("  " + (", ".join(acts) or "(no actions)"))
+            elif cmd[0] in ("argmax", "sample"):
+                mode = cmd[0]
+            elif cmd[0] == "hero":
+                h = None if len(cmd) < 2 or cmd[1] == "-" else cmd[1]
+                GameState(**base, actions=acts, hero_cards=h)           # validate first
+                hero = h
+            elif cmd[0] in ("?", "a"):
+                d = P.predict(GameState(**base, actions=acts, hero_cards=hero), mode=mode, n_reasons=a.reasons)
+                print(format_decision(d, a.reasons > 0))
+                if cmd[0] == "a":
+                    act = {"fold": "f", "check": "cc", "call": "cc"}.get(d.action) or f"cbr {d.amount:g}"
+                    acts, hero = acts + [f"p{d.player} {act}"], None
+                    print(f"  added: p{d.player} {act}")
+            else:
+                new = acts + [line]
+                P._replay(GameState(**base, actions=new))                 # legality check (may say nobody to act)
+                acts, hero = new, None if not line.startswith("d ") else hero
+        except ValueError as e:
+            msg = str(e)
+            if msg.startswith("nobody is to act:") and cmd[0] not in ("?", "a"):   # legal; street/hand over
+                acts, hero = acts + [line], None if not line.startswith("d ") else hero  # e.g. street done: legal
+                print("  (street complete: deal the next board card with 'd db ...')")
+            else:
+                print("  error: " + (msg.splitlines()[0] if "validation error" not in msg else
+                                     " ".join(m.strip() for m in msg.splitlines()[1:3])))
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m poker_player.cli", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--players", type=int, default=6, help="number of players (2-10)")
+    common.add_argument("--stack", type=float, default=100.0, help="everyone's stack in chips")
+    common.add_argument("--stacks", type=lambda s: [float(x) for x in s.split(",")], help="per-player stacks, p1 first")
+    common.add_argument("--bb", type=float, default=1.0, help="big blind (chips)")
+    common.add_argument("--sb", type=float, default=None, help="small blind (default bb/2)")
+    common.add_argument("--ante", type=float, default=0.0)
+    common.add_argument("--site", default="PS", choices=SITES, help="PS PokerStars, FTP Full Tilt, IPN iPoker, ONG "
+                        "Ongame, PTY Party, ABS Absolute (default PS)")
+    common.add_argument("--stakes", default="100NLH", choices=STAKES)
+    common.add_argument("--hero", help="cards of the player to act, e.g. AhKd")
+    common.add_argument("--mode", choices=["sample", "argmax"], default="argmax")
+    common.add_argument("--reasons", type=int, default=5, help="top reasons to show (0 = none)")
+    common.add_argument("--device", default=None, help="torch device for the preflop policy (default: cuda if any)")
+    p = sub.add_parser("predict", parents=[common], help="one decision")
+    p.add_argument("--actions", help='comma separated, e.g. "p3 f, p4 cbr 3"')
+    p.add_argument("--state", help="GameState JSON file (overrides the table options)")
+    p.add_argument("--json", action="store_true", help="print the Decision as JSON")
+    p.add_argument("--samples", type=int, default=0, help="sample N decisions and show frequencies")
+    p.add_argument("--seed", type=int, default=0)
+    sub.add_parser("play", parents=[common], help="interactive: build a hand step by step")
+    a = ap.parse_args(argv)
+    if a.cmd == "play" and a.mode == "argmax" and "--mode" not in (argv or sys.argv):
+        a.mode = "sample"
+    try:
+        P = Predictor(device=a.device)
+        return cmd_predict(a, P) if a.cmd == "predict" else cmd_play(a, P)
+    except ValueError as e:                      # pydantic ValidationError is a ValueError
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

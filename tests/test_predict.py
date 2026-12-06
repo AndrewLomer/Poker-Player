@@ -1,0 +1,112 @@
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from poker_player.models import ipf
+
+ROOT = Path(__file__).resolve().parents[1]
+NEEDED = ["models/main/model.txt", "models/policy_v4/model.pt", "models/sizing_v2/model.txt",
+          "models/sizing_cards_v1/cards.txt", "models/sizing_cards_post_v1/cards.txt", "models/traj_v5_mono/model.pt",
+          "models/population_v1.json"]
+have_models = all((ROOT / p).exists() for p in NEEDED)
+
+
+def test_ipf_matches_both_margins():
+    rng = np.random.default_rng(0)
+    n, C, K = 4, 169, 7
+    P = rng.dirichlet(np.ones(K), n)
+    R = rng.dirichlet(np.ones(C), n)
+    r = rng.gamma(2.0, 1.0, (n, C, K))
+    Q = ipf(P, R, r)
+    assert np.allclose(Q.sum(2), 1)                                   # each hand: a distribution over sizes
+    assert np.allclose((R[:, :, None] * Q).sum(1), P, atol=1e-6)      # range-weighted average = base sizes
+    # with a flat tilt nothing changes
+    assert np.allclose(ipf(P, R, np.ones((n, C, K))), P[:, None, :].repeat(C, 1))
+
+
+@pytest.fixture(scope="module")
+def predictor():
+    from poker_player.predict import Predictor
+    return Predictor()
+
+
+def state(**kw):
+    from poker_player.predict import GameState
+    base = dict(stakes="100NLH", big_blind=1, small_blind=0.5, players=[{"stack": 100}] * 6)
+    return GameState(**{**base, **kw})
+
+
+@pytest.mark.skipif(not have_models, reason="trained models not present")
+def test_preflop_decision_is_consistent(predictor):
+    d = predictor.predict(state(actions=["p3 f", "p4 f", "p5 cbr 3"]), mode="argmax")
+    assert (d.player, d.position, d.street, d.to_call) == (6, "BTN", "preflop", 3.0)
+    assert np.isclose(sum(d.action_probs.values()), 1) and np.isclose(sum(z["prob"] for z in d.sizes), 1)
+    assert all(d.legal["min_raise_to"] <= z["raise_to"] <= d.legal["max_raise_to"] for z in d.sizes)
+    assert d == predictor.predict(state(actions=["p3 f", "p4 f", "p5 cbr 3"]), mode="argmax")
+    aa = predictor.predict(state(actions=["p3 f", "p4 f", "p5 cbr 3"], hero_cards="AhAd"), mode="argmax")
+    assert aa.used_cards and aa.action_probs["fold"] < 0.01 and "traj_v5_mono" in aa.models["action"]
+
+
+@pytest.mark.skipif(not have_models, reason="trained models not present")
+def test_no_fold_without_a_bet_and_heads_up_order(predictor):
+    d = predictor.predict(state(actions=["p3 cc", "p4 f", "p5 f", "p6 f", "p1 cc"]))   # BB option
+    assert d.position == "BB" and "fold" not in d.action_probs and set(d.action_probs) == {"check", "bet"}
+    hu = predictor.predict(state(players=[{"stack": 100}] * 2))
+    assert (hu.player, hu.position) == (2, "BTN/SB")                   # PHH heads-up: p2 is the button
+
+
+@pytest.mark.skipif(not have_models, reason="trained models not present")
+@pytest.mark.parametrize("kw, msg", [
+    (dict(actions=["p1 cbr 3"]), "not to act"),
+    (dict(actions=["p3 cbr 0.5"]), "below the minimum"),
+    (dict(players=[{"stack": 100}] * 2, actions=["p2 cc", "p1 cc"]), "nobody is to act"),
+    (dict(actions=["p3 f", "p4 f", "p5 f", "p6 f", "p1 cc", "p2 cc", "d db AhKd2c"], hero_cards="AhQs"),
+     "already on the board"),
+])
+def test_illegal_states_rejected(predictor, kw, msg):
+    with pytest.raises(ValueError, match=msg):
+        predictor.predict(state(**kw))
+
+
+def test_schema_validation():
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        state(actions=["p3 xx"])
+    with pytest.raises(ValidationError):
+        state(hero_cards="AhAh")
+    with pytest.raises(ValidationError):
+        state(stakes="5NLH")
+
+
+@pytest.mark.skipif(not have_models, reason="trained models not present")
+def test_postflop_cards_change_sizes_and_actions(predictor):
+    from poker_player.sizing import POST_BET
+    acts = ["p3 cbr 3", "p4 f", "p5 f", "p6 f", "p1 f", "p2 cc", "d db Ks8h4d", "p2 cc", "p3 cbr 4", "p2 cc",
+            "d db 2c", "p2 cc", "p3 cc", "d db 7s", "p2 cc"]
+    frac = np.array([0.33, 0.5, 0.7, 1.0, 1.5])
+
+    def mean_frac(h):
+        d = predictor.predict(state(actions=acts, hero_cards=h), mode="argmax")
+        q = {z["bucket"]: z["prob"] for z in d.sizes}
+        b = np.array([q.get(k, 0) for k in POST_BET])
+        return d, b @ frac / b.sum()
+
+    nuts, f_nuts = mean_frac("6h5h")                                   # straight
+    _, f_weak = mean_frac("Kc9c")                                      # top pair, weak kicker
+    base, _ = mean_frac(None)
+    assert nuts.used_cards and "sizing_cards_post_v1" in nuts.models["size"]
+    assert not base.used_cards and f_nuts > f_weak
+    assert "traj_v5_mono" in nuts.models["action"] and base.models["action"] == "models/main"
+    air, _ = mean_frac("QhJc")
+    assert nuts.action_probs["bet"] > base.action_probs["bet"] > air.action_probs["bet"]   # value bets, few bluffs
+
+
+@pytest.mark.skipif(not have_models, reason="trained models not present")
+def test_traj_actions_follow_hand_strength(predictor):
+    acts = ["p3 cbr 3", "p4 f", "p5 f", "p6 f", "p1 f", "p2 cc", "d db Ks8h4d", "p2 cc", "p3 cbr 4"]   # BB vs c-bet
+    p = {h: predictor.predict(state(actions=acts, hero_cards=h)).action_probs for h in ["8c8d", "AhKd", "QhJc"]}
+    assert p["8c8d"]["fold"] < 0.05 and p["AhKd"]["fold"] < 0.1 and p["QhJc"]["fold"] > 0.5
+    assert np.isclose(sum(p["QhJc"].values()), 1)
+    checked = predictor.predict(state(actions=acts[:-1], hero_cards="7c7d"))       # BB first to act: no fold
+    assert "fold" not in checked.action_probs

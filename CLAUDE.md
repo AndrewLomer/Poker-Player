@@ -7,7 +7,8 @@ public cash data is far easier to get.
 ## Environment
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 14 tests should pass.
+- GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 50 tests should pass (API tests skip without models/).
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -43,8 +44,9 @@ public cash data is far easier to get.
   from the raw `players = [...]` line, so a BB who never acts (walks) is still an opponent: using
   only decision rows would leak that everyone folded. Features: hero_*, opp_* (mean over opponents
   not yet folded), vil_* (last aggressor still in, else the only opponent left).
-- `scripts/build_features.py` now writes `features_v3` (70 cols = v2's 46 + 24 player cols, 56 GB,
-  same rows/order as v2). `features_v2` is still needed to evaluate `models/main*` without players.
+- `scripts/build_features.py` now writes `features_v4` (70 cols, 56 GB, 14 min; same rows/order as v2/v3) =
+  features_v3 (v2's 46 + 24 player cols) with stack_bb, eff_stack_bb, spr, call_is_allin set to NaN on iPoker
+  (leak, see below). v3 is kept only to reproduce the leaky models; `features_v2` = no player cols.
 
 ## Decisions made
 - Hidden cards: only ~14% of decisions have hole cards (showdowns), and none are folds.
@@ -70,6 +72,215 @@ public cash data is far easier to get.
 - Eval: `scripts/eval_main.py --model M --features F` -> `reports/eval/<model>/` (slices vs lookup table,
   calibration). Calibration is good (ECE <= 0.3 pts). Weakest: preflop unopened spots (46% of loss,
   only 6.7% better than table: needs cards), heads-up BTN/SB (0.846), BTN, 2-handed tables.
-- Next: iPoker stack lower bound; maybe 60M rows;
-  card model on showdown decisions.
+- `models/main` = `main_30M_v4` (features_v4, 30M rows): test log loss 0.6228, acc 72.55%
+  (reports/eval/main_30M_v4). `main_30M_players` (v3, 0.6126) was inflated by the iPoker leak: other sites
+  are identical, iPoker 0.581 -> 0.613. Always pass `--out reports/eval/<model>` to eval_main.py.
+  Peak RSS 18 GB with 70 features: 60M rows will NOT fit with the current streaming approach.
+- Card model v1 (preflop, naive): `scripts/build_card_data.py` -> `data/processed/cards_v1/` (shown
+  preflop rows, features_v3 columns + hand class 0-168 from `poker_player/cards.py`; 8.8M train),
+  `scripts/train_cards.py` (torch MLP, P(class | action, spot), 3 min on GPU) -> `models/cards_v1/`:
+  test CE 4.263 nats vs table 4.411 vs dealing odds 5.215. `scripts/card_consistency.py` ->
+  `reports/cards/consistency.md`: Bayes with the main model gives hand-class ORDER right but SCALE
+  wrong (implied raise AA 159% in unopened CO): showdown bias. Shown rates: call 23%, raise 15%,
+  call all-in 94%, raise all-in 59% (shown iff called, which is independent of the shover's cards,
+  so all-in rows are unbiased anchors).
+- Selection correction (`scripts/fit_selection.py`, `poker_player/cards.correct_range`, 2 tries; NOT
+  usable yet). Shown-rate model rho(a,x) (LightGBM on `cards_v1_all` = build_card_data --mode all,
+  4,000 files) is fine: log loss 0.412 vs 0.493. Selection s(c) = sigmoid(alpha + g(c)), alpha solved
+  per row from rho, g fitted on VAL as the smallest correction with no negative implied folds:
+  (1) `--form equity` (g = beta * equity-vs-random z; models/selection_v1, reports/cards/selection.md):
+  misspecified, neg. fold mass 3.6% -> 2.0%; pairs over-corrected, AK/AQ and suited connectors not.
+  (2) `--form class` (free offset per class x spot type x action; models/selection_v2,
+  reports/cards/selection_v2.md): neg mass 3.6% -> 1.1% but ranges implausible (AA folds 38% in an
+  unopened CO spot) and anchors fit worse. Lesson: fixing P(c|a,x) after the fact with a shared
+  selection term cannot absorb spot-to-spot errors; "minimum correction" is the wrong criterion.
+- Direct policy model (`scripts/train_policy.py`): one MLP gives pi(a | c, x) for all 169 classes (softmax,
+  folds >= 0) plus a shown-rate model s_a(c,x) = sigmoid(alpha(x) + g[spot,a,c]); cards are latent on hidden
+  rows. Data: `cards_v2_preflop` (build_card_data --mode preflop --limit-files 6000: every preflop decision incl.
+  folds) + `--shown-data data/processed/cards_v2` (all shown rows; hidden rows weighted 36210/6000) +
+  `--first-only` (dealing-odds prior holds only on a player's first preflop decision). Current:
+  `models/policy_v4` (reports/cards/policy_v4.md, 7 min): implied action loss 0.6098 vs main 0.6109 on the same
+  rows; shown rates calibrated; all-in anchors now consistent (implied strength of all-in callers 1.00 vs shown
+  0.91; all-in raisers <=15bb 1.14 vs 1.10, 15-30bb 1.68 vs 1.63). Remaining oddity: AA "folds" 12% unopened CO.
+  policy_v1-v3 were fit on leaky features: superseded. Card model `models/cards_v2` (cards_v2, leak-free):
+  test CE 4.270 (v1 4.263).
+- iPoker leak (found and fixed 2026-12-05): iPoker stacks are known only for players who later go all-in
+  (0% of fold rows, ~7% of call/raise rows), so a known stack gave away the action. Fixed in
+  `features.build_features` (STACK_DERIVED -> NaN on IPN; test_ipoker_stacks_masked).
+- AA-fold oddity (looked into 2026-12-05): NOT a data problem, an identification problem. Shown rows only pin
+  down pi(a|c,x) * s_a(c,x); where shown rates are low (unopened opens ~15-28%, BB vs raise) the split between
+  "plays more" and "shown more" for one class is set by model shape, not data. Held-out NLL is identical for
+  `--g-form free|strength|both` (0.9728/0.9728/0.9727) yet premium folds range 10-20% (models/policy_v5_*).
+  Where s ~ 1 (facing an all-in) it is identified and the model is about right: AA call 94% vs data ~100%
+  (95% CI 97-152%), QQ 97% vs 97%, AQo 50% vs 51%; KK/AKs/AKo somewhat too high (98/90/80% vs 86/67/63%).
+  Fix needs a prior, not more data. policy_v4 stays current.
+- Monotone-fold prior (`--mono-penalty`, `MonotoneFold` in train_policy.py: fold(c) <= min fold of hands >= 1.5 sd
+  weaker, equity vs random) tried 2026-12-05, NOT adopted. Without detaching the weaker side (policy_v6_mono1/10):
+  premiums fold ~0.1-1% but small suited hands get pushed to fold (54s unopened CO 31% -> 85%). Detached
+  (policy_v7, current code): premiums ~3% but other strong hands drift up (AKo unopened CO 14%, BB vs raise 27%).
+  Action loss identical in all (0.6097-0.6098), val NLL 0.9728-0.9736. Lesson: in low-showdown spots the WHOLE
+  strength -> fold shape is weakly identified, not just AA; any prior picks a point on a flat ridge, and
+  equity-vs-random is a poor strength order (undervalues suited connectors).
+- Structural shown rate s = q(x) * t(c) (q = chance an opponent continues, card-independent) checked first and
+  NOT built: q for a 6-handed CO open = 0.565 (300 files; shown | open 0.128, shown | contested 0.224, only 13 of
+  1,599 shown hands uncontested). The bound s <= q only forces raise(AA) >= 0.246 / 0.565 = 0.44; policy_v4 has
+  s(AA) = 0.28, far below q, so it cannot bind. Identifying the preflop strength -> fold shape in low-showdown
+  spots needs a card-conditional model of LATER streets (same hidden-card problem) or an explicit prior.
+- Premium rule (`poker_player/policy.py`, a PRIOR, not learned): fold = 0 for AA KK QQ JJ AKs AKo on a player's
+  first preflop decision facing <= 1 raise when calling is not all-in (`premium_rule_rows`, `apply_premium_rule`);
+  call/raise keep their ratio. Applies to 98% of first preflop decisions; policy_v4 action loss 0.60977 -> 0.60981.
+- Bet sizing (task 1.2): `poker_player/sizing.py` = 15 buckets, valid set depends on context: preflop raise as a
+  multiple of the bet faced (min <=2.05x, ~2.5, ~3, ~3.5, ~4, 4.5x+), postflop bet as a fraction of the pot (<0.4,
+  ~0.5, ~0.7, ~pot 0.85-1.15, overbet), postflop raise multiple (min, 2-3.25x, 3.25x+), all-in anywhere. Bet level
+  faced = amount_to - put_in + to_call. `build_card_data.py --mode sizing` -> `data/processed/sizing_v1` (every
+  bet/raise, features_v4 columns + size.i8; train 37.1M, val 0.79M, test 0.77M; 11 GB, 10 min).
+  `scripts/train_sizing.py` (LightGBM multiclass, impossible classes zeroed at prediction) -> `models/sizing_v1`
+  (6M rows, stopped at 76 rounds, 12 min), reports/sizing/sizing_v1.md: test log loss 1.127 vs lookup table 1.481
+  (-24%), accuracy 53.8% vs 41.9%, within one bucket 79.6% vs 73.1%, calibration error 0.42 pts, bucket shares
+  within 1 pt per context. Weakest: river (1.31). Top features: to_call_bb, board_n, pot_bb, hero_limp.
+- Player sizing tendencies (`scripts/build_sizing_stats.py --workers 3` -> `data/processed/sizing_stats_v1/`, 53 min;
+  resumable, skips complete folders; 6 workers crashed WSL on memory): hero open_mult, open_min_rate, reraise_mult,
+  bet_frac, postflop_raise_mult, allin_rate (+ opens_seen, bets_seen) from EARLIER hands only, shrunk to the folder
+  population (K 5, all-in K 10). `build_card_data.py --mode sizing --size-stats data/processed/sizing_stats_v1`
+  -> `data/processed/sizing_v2` (78 cols, 12 GB, 10 min). `models/sizing_v2` (same settings as v1, 8.5 min):
+  test log loss 0.909 vs v1 1.127 (-19.4%), acc 64.4% vs 53.8%, within one bucket 85.9% vs 79.6%, ECE 0.14 pts.
+  Preflop -28%, flop -10%, turn -7%, river -3%. Leak check: gain is ~0 for players with no history (opens_seen 0:
+  1.8%, bets_seen 0: 0.2%) and grows with history (500+ earlier opens: -34%). sizing_v2 is current.
+- Card-dependent preflop sizing probe (`scripts/sizing_cards_probe.py`, 7 min, NAIVE: shown rows only;
+  reports/sizing/sizing_cards_probe.md): on 66K shown preflop raises, adding the hand class improves log loss
+  0.930 -> 0.910 (-2.1%; opens -2.4%, 3-bets -1.4%, 4-bets -2.2%). hand_class is only 5% of gain. Strong hands open
+  a bit bigger (AA-QQ 3.41x, AK 3.46x) than small pairs (3.24x), suited connectors (3.14x) and weak offsuit (2.78x,
+  31% min-raises vs ~9% for premiums). Showdown selection shifts sizes MORE than cards do: sizing_v2 scores 0.961 on
+  these rows vs 0.930 for the same no-cards model fit on shown rows (+3.3%), mostly from all-ins (shown far more
+  often); excluding all-ins the gap is 0.5%. So a naive shown-row card model would over-predict all-ins.
+  Proposed fix (not built): card tilt r(size,c,x) = P_cards / P_public (both fit on shown rows, so size-only
+  selection cancels) applied to sizing_v2, then rescaled (Sinkhorn, per spot) so the policy_v4 raise range
+  averages back to sizing_v2's P(size|x). Unidentified part: card x size interaction in showing.
+- Preflop card sizing fix BUILT: `poker_player/models.py` `CardSizer` = the tilt above with `models/sizing_cards_v1`
+  (= the probe's public/cards LightGBMs) + `ipf` rescaling on first preflop decisions (range = `Policy.raise_range`).
+  Eval (`scripts/eval_sizing_cards.py` -> reports/sizing/sizing_cards_v1.md, 12 min): shown test raises log loss
+  sizing_v2 0.958 -> fixed 0.942 (-1.7%; naive 0.906 but it is fit to the shown selection: its all-in loss 0.558 vs
+  0.801). All-in anchor (unbiased): log P(shown class | all-in) range only -3.798, fixed -3.775, naive -3.771; implied
+  shover equity 0.639 vs truth 0.643 (range only 0.652). All-in share of opens: fixed 0.69% = sizing_v2, naive 1.27%
+  (1.8x too many). Model view (all unopened first-decision opens): AA-QQ 3.27x / min-raise 9%, 88-22 3.21x / 11%,
+  suited connectors 3.13x / 14%, weak offsuit 3.10x / 16%; small pairs and weak hands shove ~2-3x as often as AA-QQ.
+  Small effect, consistent with the data; adopted for the API.
+- Inference API (tasks 8.1/8.2): `poker_player/predict.py`. `GameState` (pydantic; PHH order SB first, button last,
+  heads-up p1 = BB; actions "pN f|cc|cbr X", "d db Cards"; chips; site/stakes; optional hero_cards, PlayerStats) ->
+  `Predictor().predict(state, mode="sample"|"argmax")` -> `Decision` (action, raise-to amount, action_probs, size
+  buckets with representative amounts clipped to the legal range, legal ranges, main-model SHAP reasons). Replays
+  with pokerkit one action at a time (rejects out-of-turn, illegal sizes, no actor, hero cards on board), then
+  replay_hand + build_features with a dummy action, so features = training path. Action: main model, or policy_v4 +
+  premium rule preflop with hero_cards; size: sizing_v2, or CardSizer preflop / PostCardSizer postflop with hero_cards.
+  Unknown player stats -> `models/population_v1.json` (`scripts/build_population_defaults.py`: value of each stat for
+  players with no history, per site x stakes). `poker_player/nets.py` now holds Prep and PolicyNet (moved from
+  train_cards/train_policy, which import them). `scripts/check_predict_features.py`: API features = training features
+  on 300 real 6-max hands (2,347 decisions) and 200 heads-up hands (754), all 46 public columns, actor always right.
+  pydantic added to environment.yml.
+- Postflop hand strength (task 4.1): `poker_player/handstrength.py` `hand_features(hole, board)` -> HS_COLS (14: made
+  category, board category, improves, pair kind (over/top/2nd/lower/underpair), top-pair kicker, set, trips, two pair
+  with both, flush draw, nut flush draw, backdoor FD, straight outs (2 = OESD, 1 = gutshot), overcards, nut flush).
+  Pure Python, lru_cache, ~24K rows/s uncached; tests/test_handstrength.py. `build_card_data.py --mode sizing
+  --size-stats data/processed/sizing_stats_v1 --hand-strength` -> `data/processed/sizing_v3` (= sizing_v2 + HS_COLS,
+  92 cols, 14 GB, 14 min; HS NaN when cards hidden or preflop). Probe: `scripts/sizing_cards_probe_postflop.py`.
+  Probe result (models/sizing_cards_post_probe, reports/sizing/sizing_cards_post_probe.md, 18 min, 5M shown rows,
+  NAIVE): shown-row log loss public 1.012 -> cards 0.995 (-1.7%); flop -0.7%, turn -1.1%, river -3.9% (1.187 ->
+  1.141). River bets are polarized: straight+ 0.68 pot, sets 0.65, air 0.62 vs two pair 0.54, top pair 0.52, weak
+  pair 0.49; overbet/all-in 12% for sets/straights vs 5-6% for one pair. Flop sizes barely depend on hand (0.63-0.69).
+  hand_class (5%) carries more gain than any hs_* column (hs_cat 0.9%). Selection as preflop: sizing_v2 scores 1.040
+  on shown rows vs 1.012 public-on-shown. Caveat: river "air" shown = bluffs that got called; big bluffs get called
+  less, so if anything the true air sizes skew larger.
+- Postflop card sizes in the API (2026-12-05): `models.PostCardSizer` = tilt r = P_cards/P_public from
+  `models/sizing_cards_post_v1` (copy of the probe models) applied to sizing_v2 and renormalized, NO rescaling (no
+  postflop range); r clipped to [1/5, 5], `strength` shrinks the log-tilt (default 1). Used by `Predictor` postflop
+  when hero_cards are given (board from the "d db" actions). Postflop ACTIONS still ignore cards. Example river
+  (Ks8h4d2c7s, single-raised pot, checked to hero): mean bet 0.61 pot without cards; 65 straight 0.74, set 0.70,
+  air 0.65-0.66, AK top pair 0.61, K9 0.57. Strength uncertain (card x size selection not corrected).
+- CLI (task 8.3): `python -m poker_player.cli predict --players 6 --stakes 100NLH --actions "p3 f, p4 cbr 3" --hero
+  AhKd [--json] [--samples N] [--state spot.json]` and `python -m poker_player.cli play` (interactive: type PHH
+  actions, `hero AhKd`, `?` predict, `a` let the model act, undo/show/reset). Table options: --players --stack
+  --stacks --bb --sb --ante --site (PS FTP IPN ONG PTY ABS) --stakes. tests/test_cli.py.
+- Postflop card-dependent actions, started 2026-12-05 (task 4.x). KEY FINDING (missing-at-random check, 36 files):
+  share of players reaching showdown whose cards are shown: ABS 100%, ONG 100%, PTY 99.5% on every street; FTP and
+  IPN ~100% except river (79% / 59%: losers muck); PS ~75% everywhere (even preflop all-ins). Players not reaching
+  showdown: shown <= 0.7% (ONG 3%, voluntary). So on ABS/ONG/PTY hidden cards are missing at random GIVEN THE WHOLE
+  HAND's public sequence: model each player-hand with ONE latent combo across all decisions and the plain likelihood
+  is valid, no shown-rate model. This should also identify the preflop strength -> fold shape (policy_v4's AA-fold
+  problem came from looking at one decision at a time).
+  * `poker_player/combos.py`: 1,326 combos (card id = rank*4 + suit, rank 0 = deuce), `combo_features(boards)` =
+    HS_COLS for every combo on many boards in torch (tests/test_combos.py: equal to handstrength.hand_features);
+    ~7K boards/s on GPU, ~2.9 GB per 1,024 boards.
+  * `scripts/build_traj_data.py` -> `data/processed/traj_v1` (4,000 of 13,684 ABS/ONG/PTY files, 2 min, 6.5 GB):
+    per split X.f32 (features_v4), y.i8, board.i8 (card ids at decision), start.i64 (trajectory offsets), combo.i16
+    (-1 hidden; set only when the player reached showdown), dead.i64 (other players' showdown cards). Train 13.9M
+    trajectories / 22.1M decisions, val 352K / 534K, test 310K / 478K. 6.7% of trajectories shown, mean 1.6 decisions.
+  * `poker_player/trajnet.py` TrajNet: x -> MLP -> A h; card input (class embedding + class numerics, + HS one-hots
+    postflop) -> MLP -> g; log pi = log_softmax(out(gelu(A h + g)) + base(h)), fold masked when not facing a bet.
+    Preflop scores 169 classes, postflop 1,326 combos (unique boards per batch).
+  * `scripts/train_traj.py`: hidden -log sum_c prior pi..., shown -log prior(c*) pi(c*); prior uniform over combos not
+    clashing with final board / dead cards. Eval: predictive P(a_t | x_t, earlier own actions) vs main model by street,
+    hand reading on shown hands, preflop class table. ~8.5K trajectories/s (27 min per 13.9M epoch), 2.7 GB GPU.
+    Smoke (1.1M traj, 4 min): predictive 0.633 vs main 0.622 (undertrained).
+  * `models/traj_v1` (8M traj, 3 epochs, 54 min, lr 1e-3; reports/traj/traj_v1.md): PREFLOP IS NOW IDENTIFIED with no
+    prior: AA/KK/QQ/AK fold 0.00-0.1% unopened CO/BTN and <= 3% facing one raise; 72o folds 98-99%; K9o CO 79% vs BTN
+    52%; facing 2+ raises AA folds 1%, AKo 34%. Hand reading on shown val hands: +1.14 nats on the true combo.
+    But predictive action loss 0.6304 vs main 0.6270 (+0.5%; preflop +0.1%, flop +1.1%, turn +1.4%, river +2.1%):
+    the public part is weaker than the 30M-row LightGBM. Val loss noisy (1.33-1.48).
+  * `--main-offset` (main model log probs added as a fixed logit offset, so the net learns only card effects):
+    models/traj_v2 (lr 5e-4, 58 min): 0.6293 vs main 0.6270; hand reading +1.18 nats; preflop table as v1.
+  * `scripts/diag_traj.py` found the cause: v1/v2 masked fold when not facing a bet, but such folds exist in the data
+    (preflop 0.2%, postflop 0.06-0.15%), each costing ~27 nats. Facing a bet, traj_v2 already beat main preflop
+    (0.6266 vs 0.6269), flop (0.8165 vs 0.8190), turn (0.7891 vs 0.7907); river facing a bet slightly worse
+    (0.8088 vs 0.8064, over-predicts river folds 0.580 vs actual 0.549). Mask removed -> models/traj_v3.
+  * `models/traj_v3` (no fold mask, --main-offset, lr 5e-4, 8M traj x 3 epochs, 57 min;
+    reports/traj/traj_v3.md). Predictive action log loss vs main, val: all 0.6257 vs 0.6270 (-0.20%), preflop first
+    -0.05%, preflop later -1.5%, flop -0.23%, turn -0.47%, river -0.75%; TEST: all 0.6347 vs 0.6360 (-0.21%),
+    preflop -0.10%, flop -0.26%, turn -0.42%, river -0.98%. Better than main in every street x facing slice (river
+    facing a bet 0.8020 vs 0.8064) and gains grow with the number of earlier own decisions. Hand reading on shown
+    hands +1.35 nats val / +1.32 test. Preflop table (no prior): AA/KK/QQ/AK fold <= 0.1% unopened, 72o 98%.
+    The gains are small because cards are unknown in this test; the point is pi(a | cards, x) for the API.
+  * IN THE API (2026-12-05): `models.TrajModel` (preflop(X) -> n x 169 x 3; predict(X, hole, boards) -> n x 3 for
+    known cards, combo features computed for the hero's combo on the current board; main-model offset). Predictor uses
+    it for ACTIONS whenever hero_cards are given, on every street, replacing policy_v4 + premium rule (policy_v4 is
+    only a fallback if traj files are missing); its 169-class preflop output also gives the raising range for the
+    CardSizer rescaling. Applied to all sites (trained on ABS/ONG/PTY; site feature + main offset carry the rest).
+    Spot checks (100NL 6-max, K84 flop single-raised pot): BB vs c-bet folds set 1%, AK 4%, K9 6%, 65 (gutshot+BDFD)
+    31%, T9/QJ air 81-83%; river checked to the raiser on K842 7: straight/set bet 94-96%, AK 83%, K9 61%, air 22-29%,
+    33 13%; river BB facing 2/3 pot: straight raises 68%, AK/K9 call 77-85%, air folds 93-95%. Preflop BTN vs CO open:
+    AA fold 0.1%, AK 3.5%, 76s 56%, 72o 99%. Sizes unchanged (sizing_v2 + card tilts).
+  * `train_traj.py --chunk-traj N`: trains on N-trajectory chunks loaded one at a time (next one prefetched in a
+    thread), for data larger than RAM.
+  * `models/traj_v4` (2026-12-06): same settings as v3 on ALL clean-site data
+    (data/processed/traj_full: 13,684 files, 47.4M train trajectories / 75.5M decisions, 22 GB; built in 8 min),
+    --chunk-traj 6000000 --epochs 2 (~95M trajectories seen, 213 min; reports/traj/traj_v4.md). Same traj_full sets,
+    `diag_traj.py --data data/processed/traj_full --n 400000` (logs/diag_v3_v4.log), change vs main:
+    TEST all v4 -0.39% / v3 -0.21%; preflop -0.23/-0.11, flop -0.52/-0.30, turn -0.74/-0.41, river -1.28/-0.84;
+    VAL all -0.39/-0.23, river -1.20/-0.76. Hand reading test 1.377 vs 1.340 nats. v4 better in every street x facing
+    slice. Both over-predict river folds facing a bet (test actual 0.544, v4 0.563, v3 0.562, main 0.558).
+    BUT v4 is softer on preflop premiums: AA fold unopened 2-10% (v3 0-0.1%), vs a 3-bet 20-43% (v3 1.5-3%), and AA
+    folds MORE than QQ. The scores can't catch this: the preflop predictive test has no cards (only marginal
+    fold rates) and hand reading only scores showdown hands, which never folded, so pi(fold | premium) is weakly
+    identified by the latent-card likelihood. So the API then used v3 preflop, v4 postflop (Predictor traj_preflop / traj).
+    Postflop spot checks v4 ~ v3, slightly sharper (flop vs c-bet K9 folds 3% vs 6%, QJ air 92% vs 88%).
+  * Preflop fold monotonicity (2026-12-06): `trajnet.dominance_edges` = 364 (strong, weak) pairs of the 169 classes
+    (RR > (R-1)(R-1), RR > R(R-1)s, suited > offsuit, same gap both cards higher, better kicker except A6 > A5), NOT an
+    equity order (that earlier pushed suited connectors to fold, see policy_v6/v7). `mono_penalty` = summed
+    max(0, log P(fold|strong) - log P(fold|weak)) per preflop row; `train_traj.py --mono W` adds W * that per
+    trajectory, `--init` fine-tunes. `scripts/preflop_mono_check.py` prints premium folds + violations in 6 API spots
+    per site (unknown 6-max table). Violations: v3 4.2 total (all edges <= 0.14), v4 10.4 (AA > KK +0.25..+0.51).
+    Fine-tune of v4 with --mono 1 (12M traj, 1 epoch, lr 2e-4, 32 min; models/traj_v5_mono): violations 0, AA fold
+    unopened 0.1-0.7% (v4 1.8-9.6%), vs 3-bet 1.9-4.9% (v4 23-43%); val loss vs main -0.406% (v4 -0.399%): the
+    constraint costs nothing. tests/test_trajnet.py.
+    From scratch on all data with --mono 1 (models/traj_v6, v4 settings, 221 min; logs/diag_v5_v6.log): NOT better.
+    Test vs main v6 -0.38% / v5_mono -0.39% / v4 -0.39% (streets within 0.03 pts), hand reading 1.376 / 1.378 / 1.377.
+    Violations 0, but the whole premium range drifts up (flat ridge again): PS AA fold UTG 1.6%, vs 3-bet 15%, AKo
+    UTG 18% (v5_mono 0.7% / 4.9% / 5.2%, v3 0.1% / 3.0% / 1.9%); ABS/PTY AA 0.2-0.8% unopened, 5% vs 3-bet. So the
+    order is fixed by the penalty but the premium fold LEVEL is still weakly identified and differs between runs
+    (why the fine-tune landed lower is not known).
+  * IN THE API NOW (2026-12-06): `models/traj_v5_mono` for actions on EVERY street (Predictor traj = traj_preflop =
+    models/traj_v5_mono; the two options remain so preflop can point elsewhere). Test vs main -0.39% (= v4; preflop
+    -0.23% vs v3's -0.11%), no monotonicity violations, premiums near v3 (worst case PS: AA fold UTG 0.7%, vs 3-bet
+    4.9%, AKo UTG 5.2%). Postflop spot checks = v4 within 1-3 pts. v3/v4/v6 kept on disk, unused.
+  * Next: other sites (FTP/IPN need a river muck model).
+  River sizing is still weakest (1.27).
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

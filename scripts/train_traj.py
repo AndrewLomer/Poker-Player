@@ -1,0 +1,357 @@
+"""Train the latent-card whole-hand policy (poker_player.trajnet.TrajNet) on scripts/build_traj_data.py output.
+
+    python scripts/train_traj.py --data data/processed/traj_v1 --out models/traj_v1 --max-traj 4000000
+
+Loss per player-hand: shown (reached showdown): -log prior(c*) - sum_t log pi(a_t | c*, x_t);
+hidden: -log sum_c prior(c) prod_t pi(a_t | c, x_t). prior = uniform over combos not clashing with the final board or
+other players' showdown cards. Valid because on the training sites cards are shown iff the hand reaches showdown
+(missing at random given the public sequence; see build_traj_data.py).
+--mono W adds W * (summed preflop fold-monotonicity violations per trajectory, trajnet.mono_penalty) to the loss;
+--init PATH starts from a trained model.pt (fine-tuning).
+
+Evaluation (val/test, reports/traj/<out>.md):
+  * predictive action log loss, P(a_t | public x_t, the player's earlier actions this hand) = sum_c post_t(c)
+    pi(a_t | c, x_t) with post_t from the prior (board at t, no other players' cards) and the earlier actions,
+    compared with the main model P(a_t | x_t) on the same decisions, by street;
+  * hand reading on shown hands: log posterior of the true combo after all actions vs the uniform prior;
+  * preflop policy by hand class in common spots (the identification check that policy_v4 failed: AA folding).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from poker_player.cards import CLASS_NAMES, NAME_TO_CLASS  # noqa: E402
+from poker_player.combos import N_COMBOS  # noqa: E402
+from poker_player.nets import Prep  # noqa: E402
+from poker_player.trajnet import TrajNet, combo_bits, combo_classes, dominance_edges, mono_penalty  # noqa: E402
+
+
+class Split:
+    """A subset of trajectories of one split, preprocessed, in CPU memory."""
+
+    def __init__(self, root: Path, split: str, meta: dict, prep: Prep | None, max_traj: int, seed: int,
+                 keep_raw: bool = False, main=None, pick: np.ndarray | None = None):
+        cols = meta["columns"]
+        n, k = meta["rows"][split], len(cols)
+        start = np.fromfile(root / f"{split}.start.i64", np.int64)
+        T = len(start) - 1
+        rng = np.random.default_rng(seed)
+        if pick is None:
+            pick = np.sort(rng.choice(T, min(max_traj, T), replace=False)) if max_traj and max_traj < T else np.arange(T)
+        lens = (start[pick + 1] - start[pick])
+        idx = np.repeat(start[pick], lens) + (np.arange(lens.sum()) - np.repeat(np.cumsum(lens) - lens, lens))
+        X = np.memmap(root / f"{split}.X.f32", np.float32, "r", shape=(n, k))
+        Xs = np.concatenate([np.asarray(X[idx[i:i + 2_000_000]]) for i in range(0, len(idx), 2_000_000)])
+        self.prep = prep or Prep(Xs[rng.choice(len(Xs), min(len(Xs), 2_000_000), replace=False)], cols,
+                                 meta["categories"])
+        nums, cats = [], []
+        for i in range(0, len(Xs), 1_000_000):
+            a, b = self.prep(Xs[i:i + 1_000_000])
+            nums.append(a.astype(np.float16)); cats.append(b.astype(np.int16))
+        self.num, self.cat = np.concatenate(nums), np.concatenate(cats)
+        self.off = None
+        if main is not None:   # main model log probs, fixed offset
+            k_main = len(main.feature_name())
+            self.off = np.concatenate([np.log(np.clip(main.predict(Xs[i:i + 1_000_000, :k_main], num_threads=10),
+                                                      1e-8, 1)).astype(np.float16)
+                                       for i in range(0, len(Xs), 1_000_000)])
+        self.facing = Xs[:, cols.index("facing_bet")] > 0
+        self.pre = Xs[:, cols.index("street")] == 0
+        self.raw = Xs if keep_raw else None
+        del Xs
+        self.y = np.fromfile(root / f"{split}.y.i8", np.int8)[idx].astype(np.int64)
+        self.board = np.fromfile(root / f"{split}.board.i8", np.int8).reshape(n, 5)[idx].astype(np.int64)
+        self.combo = np.fromfile(root / f"{split}.combo.i16", np.int16)[pick].astype(np.int64)
+        self.dead = np.fromfile(root / f"{split}.dead.i64", np.int64)[pick]
+        self.len = lens
+        self.start = np.r_[0, np.cumsum(lens)]
+        self.T = len(pick)
+
+    def batch(self, tids: np.ndarray, dev):
+        lens = self.len[tids]
+        idx = np.repeat(self.start[tids], lens) + (np.arange(lens.sum()) - np.repeat(np.cumsum(lens) - lens, lens))
+        seg = np.repeat(np.arange(len(tids)), lens)
+        t = lambda a, **kw: torch.as_tensor(a, **kw).to(dev, non_blocking=True)  # noqa: E731
+        return dict(num=t(self.num[idx], dtype=torch.float16).float(), cat=t(self.cat[idx]).long(),
+                    facing=t(self.facing[idx]), pre=t(self.pre[idx]), board=t(self.board[idx]), y=t(self.y[idx]),
+                    seg=t(seg), last=t(np.cumsum(lens) - 1), first=t(np.cumsum(lens) - lens),
+                    combo=t(self.combo[tids]), dead=t(self.dead[tids]), idx=idx,
+                    off=None if self.off is None else t(self.off[idx]).float())
+
+
+def board_bits(board: torch.Tensor) -> torch.Tensor:
+    """(N, 5) card ids (-1 none) -> (N,) int64 bitmask."""
+    one = torch.ones_like(board)
+    return torch.where(board >= 0, one << board.clamp(min=0), torch.zeros_like(board)).sum(1)
+
+
+def traj_loss(model, b, bits, mono=0.0, edges=None):
+    """Mean negative log likelihood per trajectory (+ mono * preflop monotonicity violations per trajectory, also
+    stored in model.last_mono), and the per-decision log pi (N, 1326, 3)."""
+    lp = model.decision_logp(b["num"], b["cat"], b["facing"], b["pre"], b["board"], b["off"])
+    la = lp.gather(2, b["y"][:, None, None].expand(-1, N_COMBOS, 1)).squeeze(2)       # (N, 1326)
+    S = torch.zeros(len(b["combo"]), N_COMBOS, device=la.device).index_add_(0, b["seg"], la)
+    blocked = board_bits(b["board"][b["last"]]) | b["dead"]
+    valid = (bits[None] & blocked[:, None]) == 0
+    logprior = torch.where(valid, -torch.log(valid.sum(1, keepdim=True).float()), torch.full_like(S, -math.inf))
+    shown = b["combo"] >= 0
+    ll = torch.where(shown, (S + logprior).gather(1, b["combo"].clamp(min=0)[:, None]).squeeze(1),
+                     torch.logsumexp(S + logprior, 1))
+    loss = -ll.mean()
+    model.last_mono = 0.0
+    if mono and model.last_pre_lp is not None:
+        pen = mono_penalty(model.last_pre_lp.float(), edges).sum() / len(ll)
+        model.last_mono = float(pen)
+        loss = loss + mono * pen
+    return loss, lp, la, S, logprior
+
+
+@torch.no_grad()
+def evaluate(model, D: Split, dev, main_p: np.ndarray | None, bs=1024):
+    """Per-decision predictive log loss + hand reading. Returns dict of arrays over D's decisions/trajectories."""
+    model.eval()
+    bits = combo_bits(dev)
+    N = len(D.y)
+    pred = np.zeros((N, 3), np.float32)
+    true_lp, prior_lp, tr_nll = np.full(D.T, np.nan), np.full(D.T, np.nan), np.zeros(D.T)
+    for i in range(0, D.T, bs):
+        tids = np.arange(i, min(i + bs, D.T))
+        b = D.batch(tids, dev)
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            loss_vec, lp, la, S, logprior = traj_loss(model, b, bits)
+        # exclusive cumulative sum of log pi(a_s | c) over earlier decisions of the same trajectory
+        cum = torch.cumsum(la, 0)
+        cum_traj_start = (cum - la)[b["first"]]                                         # (T, 1326)
+        prev = cum - la - cum_traj_start[b["seg"]]
+        valid_t = (bits[None] & board_bits(b["board"])[:, None]) == 0                   # board at t only
+        logpost = torch.where(valid_t, prev, torch.full_like(prev, -math.inf))
+        post = torch.softmax(logpost, 1)
+        p = torch.einsum("nk,nka->na", post, lp.exp())
+        pred[b["idx"]] = p.float().cpu().numpy()
+        shown = (b["combo"] >= 0)
+        post_all = torch.log_softmax(S + logprior, 1)
+        tl = post_all.gather(1, b["combo"].clamp(min=0)[:, None]).squeeze(1)
+        pl = logprior.gather(1, b["combo"].clamp(min=0)[:, None]).squeeze(1)
+        sh = shown.cpu().numpy()
+        true_lp[tids[sh]] = tl.cpu().numpy()[sh]
+        prior_lp[tids[sh]] = pl.cpu().numpy()[sh]
+    model.train()
+    return {"pred": pred, "true_lp": true_lp, "prior_lp": prior_lp}
+
+
+@torch.no_grad()
+def preflop_table(model, D: Split, cols, dev, hands=("AA", "KK", "QQ", "AKs", "AKo", "JTs", "77", "54s", "K9o", "72o")):
+    """Mean pi(a | class) over preflop first-decision rows in a few spot types (val)."""
+    model.eval()
+    X = D.raw
+    first = np.zeros(len(D.y), bool)
+    first[D.start[:-1]] = True
+    pos = X[:, cols.index("position")]
+    facing = X[:, cols.index("facing_bet")] > 0
+    raises = X[:, cols.index("raises_this_street")]
+    pre = D.pre & first
+    from poker_player.features import POSITIONS
+    spots = {"unopened CO": pre & (raises == 0) & (pos == POSITIONS.index("CO")) & facing,
+             "unopened BTN": pre & (raises == 0) & (pos == POSITIONS.index("BTN")) & facing,
+             "facing 1 raise (any)": pre & (raises == 1),
+             "facing 2+ raises": pre & (raises >= 2)}
+    cls = [NAME_TO_CLASS[h] for h in hands]
+    rows = []
+    for name, m in spots.items():
+        idx = np.flatnonzero(m)[:20000]
+        if not len(idx):
+            continue
+        acc = np.zeros((len(cls), 3))
+        for i in range(0, len(idx), 4096):
+            j = idx[i:i + 4096]
+            num = torch.as_tensor(D.num[j], dtype=torch.float16).float().to(dev)
+            cat = torch.as_tensor(D.cat[j]).long().to(dev)
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                a, base = model.encode_x(num, cat)
+                off = None if D.off is None else torch.as_tensor(D.off[j]).float().to(dev)
+                lp = model.logp(a, base, model.preflop_card_enc(dev), torch.as_tensor(facing[j]).to(dev), off)
+            acc += lp.exp()[:, cls].sum(0).float().cpu().numpy()
+        acc /= len(idx)
+        for h, p in zip(hands, acc):
+            rows.append({"spot": name, "rows": len(idx), "hand": h, "fold": p[0], "call": p[1], "raise": p[2]})
+    model.train()
+    return rows
+
+
+def logloss(p, y):
+    return float(-np.log(np.clip(p[np.arange(len(y)), y], 1e-12, 1)).mean())
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--data", default="data/processed/traj_v1")
+    ap.add_argument("--main", default="models/main")
+    ap.add_argument("--out", default="models/traj_v1")
+    ap.add_argument("--max-traj", type=int, default=4_000_000)
+    ap.add_argument("--chunk-traj", type=int, default=0, help="load training trajectories in chunks of this many "
+                    "(0 = all at once)")
+    ap.add_argument("--val-traj", type=int, default=300_000)
+    ap.add_argument("--epochs", type=int, default=3)
+    ap.add_argument("--batch", type=int, default=1024, help="trajectories per step")
+    ap.add_argument("--lr", type=float, default=1e-3)
+    ap.add_argument("--hidden", type=int, default=512)
+    ap.add_argument("--layers", type=int, default=3)
+    ap.add_argument("--width", type=int, default=128)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--main-offset", action="store_true", help="add the main model's log probs as a fixed offset")
+    ap.add_argument("--mono", type=float, default=0.0, help="weight of the preflop fold-monotonicity penalty")
+    ap.add_argument("--init", default=None, help="model.pt to start from")
+    ap.add_argument("--max-minutes", type=float, default=0, help="stop training after this long (0 = no limit)")
+    args = ap.parse_args()
+    torch.manual_seed(args.seed)
+    t0 = time.time()
+    dev = "cuda"
+    root, out = Path(args.data), Path(args.out)
+    meta = json.loads((root / "meta.json").read_text())
+    cols = meta["columns"]
+    import lightgbm as lgb
+
+    main_b = lgb.Booster(model_file=str(ROOT / args.main / "model.txt")) if args.main_offset else None
+    # training trajectories, loaded in chunks (--chunk-traj) so that all of a big data set need not fit in RAM;
+    # the next chunk is loaded in a background thread while the current one trains
+    T_all = len(np.fromfile(root / "train.start.i64", np.int64)) - 1
+    rng0 = np.random.default_rng(args.seed)
+    pick = (np.sort(rng0.choice(T_all, args.max_traj, replace=False)) if args.max_traj and args.max_traj < T_all
+            else np.arange(T_all))
+    csize = args.chunk_traj or len(pick)
+    chunks = [pick[i:i + csize] for i in range(0, len(pick), csize)]
+    tr = Split(root, "train", meta, None, 0, args.seed, main=main_b, pick=chunks[0])
+    prep = tr.prep
+    va = Split(root, "val", meta, prep, args.val_traj, args.seed, keep_raw=True, main=main_b)
+    n_train = len(pick)
+    print(f"train {n_train:,} traj in {len(chunks)} chunk(s), first {tr.T:,} traj / {len(tr.y):,} dec | "
+          f"val {va.T:,} / {len(va.y):,} | {time.time() - t0:.0f}s", flush=True)
+
+    n_num = tr.num.shape[1]
+    model = TrajNet(n_num, tr.prep.cat_sizes, args.hidden, args.layers, args.width).to(dev)
+    if args.init:
+        model.load_state_dict(torch.load(ROOT / args.init, map_location=dev))
+    edges = tuple(e.to(dev) for e in dominance_edges())
+    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-5)
+    steps = args.epochs * sum(math.ceil(len(c) / args.batch) for c in chunks)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, args.lr, total_steps=steps, pct_start=0.05)
+    bits = combo_bits(dev)
+    rng = np.random.default_rng(args.seed)
+
+    def val_nll(n=50_000):
+        model.eval()
+        tot, cnt = 0.0, 0
+        with torch.no_grad():
+            for i in range(0, min(n, va.T), 2048):
+                tids = np.arange(i, min(i + 2048, va.T, n))
+                b = va.batch(tids, dev)
+                with torch.autocast("cuda", dtype=torch.bfloat16):
+                    loss, *_ = traj_loss(model, b, bits)
+                tot += float(loss) * len(tids); cnt += len(tids)
+        model.train()
+        return tot / cnt
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    pool = ThreadPoolExecutor(1)
+    load = lambda ci: Split(root, "train", meta, prep, 0, args.seed, main=main_b, pick=chunks[ci])  # noqa: E731
+    order = [ci for ep in range(args.epochs)
+             for ci in (([0] + list(rng.permutation(np.arange(1, len(chunks))))) if ep == 0 else rng.permutation(len(chunks)))]
+    loaded = {0: tr}
+    step, hist, stop, run, run_m, n_dec = 0, [], False, 0.0, 0.0, 0
+    for oi, ci in enumerate(order):
+        ep = oi // len(chunks)
+        tr = loaded.pop(ci) if ci in loaded else fut.result()
+        fut = pool.submit(load, order[oi + 1]) if oi + 1 < len(order) and len(chunks) > 1 else None
+        if len(chunks) == 1 and oi + 1 < len(order):
+            loaded[order[oi + 1]] = tr
+        n_dec = max(n_dec, len(tr.y))
+        print(f"ep {ep} chunk {ci} ({tr.T:,} traj) | {time.time() - t0:.0f}s", flush=True)
+        perm = rng.permutation(tr.T)
+        for i in range(0, tr.T, args.batch):
+            b = tr.batch(perm[i:i + args.batch], dev)
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                loss, *_ = traj_loss(model, b, bits, args.mono, edges)
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            opt.step(); sched.step(); step += 1
+            run = 0.98 * run + 0.02 * float(loss) if step > 1 else float(loss)
+            run_m = 0.98 * run_m + 0.02 * model.last_mono if step > 1 else model.last_mono
+            if step % 500 == 0:
+                v = val_nll()
+                hist.append({"step": step, "train": run, "mono": run_m, "val": v, "min": (time.time() - t0) / 60})
+                print(f"ep {ep} step {step}/{steps} train {run:.4f} mono {run_m:.4f} val {v:.4f} | {time.time() - t0:.0f}s "
+                      f"| gpu {torch.cuda.max_memory_allocated() / 1e9:.1f} GB", flush=True)
+            if args.max_minutes and time.time() - t0 > 60 * args.max_minutes:
+                stop = True
+                break
+        del tr
+        if stop:
+            break
+    pool.shutdown(wait=False, cancel_futures=True)
+    out.mkdir(parents=True, exist_ok=True)
+    torch.save(model.state_dict(), out / "model.pt")
+    (out / "meta.json").write_text(json.dumps({"columns": cols, "categories": meta["categories"], "n_num": n_num,
+                                               "prep": prep.state(), "args": vars(args), "history": hist,
+                                               "data_meta": {k: meta[k] for k in ("sites", "files", "rows",
+                                                                                  "trajectories")}}, indent=2))
+    print(f"saved | {time.time() - t0:.0f}s", flush=True)
+
+    # ------------------------------------------------------------------ evaluation on val
+    import pandas as pd
+
+    ev = evaluate(model, va, dev, None)
+    booster = lgb.Booster(model_file=str(ROOT / args.main / "model.txt"))
+    mp = booster.predict(va.raw[:, :len(booster.feature_name())])
+    y = va.y
+    street = va.raw[:, cols.index("street")].astype(int)
+    first = np.zeros(len(y), bool); first[va.start[:-1]] = True
+    rows = []
+    for name, m in [("all", np.ones(len(y), bool)), ("preflop", street == 0), ("preflop, first decision", (street == 0) & first),
+                    ("preflop, later", (street == 0) & ~first), ("flop", street == 1), ("turn", street == 2),
+                    ("river", street == 3)]:
+        a, b_ = logloss(ev["pred"][m], y[m]), logloss(mp[m], y[m])
+        rows.append({"decisions": name, "rows": int(m.sum()), "traj model": a, "main model": b_,
+                     "change %": 100 * (a / b_ - 1)})
+    L = pd.DataFrame(rows)
+    sh = ~np.isnan(ev["true_lp"])
+    read = {"shown trajectories": int(sh.sum()), "mean log prior(true combo)": float(ev["prior_lp"][sh].mean()),
+            "mean log posterior(true combo)": float(ev["true_lp"][sh].mean()),
+            "info gained (nats)": float((ev["true_lp"] - ev["prior_lp"])[sh].mean())}
+    pt = pd.DataFrame(preflop_table(model, va, cols, dev))
+    (out / "eval.json").write_text(json.dumps({"logloss": rows, "hand_reading": read,
+                                               "preflop": pt.to_dict("records")}, indent=2))
+
+    def block(df):
+        return "```\n" + df.round(4).to_string(index=False) + "\n```"
+    R = [f"# Latent-card whole-hand policy `{out}`", "",
+         f"Data {args.data} (sites {meta['sites']}); train {n_train:,} trajectories, "
+         f"val {va.T:,} ({len(va.y):,}). {step} steps, {(time.time() - t0) / 60:.0f} min.", "",
+         "## Predictive action log loss on val (P(a_t | x_t, earlier actions of the player this hand))", "", block(L), "",
+         "## Hand reading on shown val hands (posterior after all the player's actions)", "",
+         "```\n" + json.dumps(read, indent=2) + "\n```", "",
+         "## Preflop policy by hand class, first decision (val rows)", "",
+         block(pt.pivot_table(index=["spot", "hand"], values=["fold", "call", "raise"], sort=False)
+               .reset_index()[["spot", "hand", "fold", "call", "raise"]]), "",
+         "## Training", "", block(pd.DataFrame(hist).tail(10)), ""]
+    (ROOT / "reports" / "traj").mkdir(parents=True, exist_ok=True)
+    (ROOT / "reports" / "traj" / f"{out.name}.md").write_text("\n".join(R))
+    print("\n".join(R))
+    print(f"done in {time.time() - t0:.0f}s")
+
+
+if __name__ == "__main__":
+    main()

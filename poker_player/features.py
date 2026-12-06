@@ -164,7 +164,7 @@ def player_bucket(players: pd.Series) -> pd.Series:
 def _map_unique(keys: pd.Series, fn, cols: list[str]) -> pd.DataFrame:
     """Apply fn once per unique key and broadcast back (keys may be a category)."""
     cat = keys.astype("category")
-    table = pd.DataFrame([fn(k) for k in cat.cat.categories], columns=cols)
+    table = pd.DataFrame([fn(k) for k in cat.cat.categories] or [fn(None)], columns=cols)  # all-NaN keys
     codes = cat.cat.codes.to_numpy()
     out = table.iloc[np.where(codes < 0, 0, codes)].reset_index(drop=True)
     if (codes < 0).any():  # NaN key (e.g. no board)
@@ -172,6 +172,9 @@ def _map_unique(keys: pd.Series, fn, cols: list[str]) -> pd.DataFrame:
         out.loc[codes < 0, cols] = empty.iloc[0].values
     out.index = keys.index
     return out
+
+
+STACK_DERIVED = ["stack_bb", "eff_stack_bb", "spr", "call_is_allin"]
 
 
 def build_features(df: pd.DataFrame) -> pd.DataFrame:
@@ -190,6 +193,11 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     X["facing_bet"] = (df["to_call_bb"] > 0).astype("float32")
     X["to_call_frac_pot"] = (df["to_call_bb"] / df["pot_bb"]).astype("float32")
     X["call_is_allin"] = (df["to_call_bb"] >= df["stack_bb"]).astype("float32")
+    # iPoker stacks are known only for players who later go all-in (never for a player who folds), so a
+    # known stack leaks the action: treat every stack-derived feature as missing on iPoker (features_v4).
+    ipn = (df["site"].astype(str) == "IPN").to_numpy()
+    for c in STACK_DERIVED:
+        X.loc[ipn, c] = np.nan
 
     B = _map_unique(df["board"], board_features, BOARD_COLS)
     for c in BOARD_COLS:

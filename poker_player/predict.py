@@ -1,0 +1,389 @@
+"""Inference API (tasks 8.1, 8.2): what would a 2009 online cash-game player do here?
+
+    from poker_player.predict import GameState, Predictor
+    state = GameState(stakes="100NLH", big_blind=1, small_blind=0.5,
+                      players=[{"stack": 100}, {"stack": 100}, {"stack": 100}],
+                      actions=["p3 cbr 3"], hero_cards="AhKd")          # p1 (SB) to act
+    d = Predictor().predict(state, mode="sample")
+    d.action, d.amount, d.action_probs, d.sizes, d.reasons
+
+GameState follows PHH (the training data's format):
+  * players in PHH order: small blind first, button last. HEADS-UP: p1 posts the BIG blind and p2 is the
+    button/small blind (PHH lists blinds reversed for 2 players; see CLAUDE.md).
+  * actions: "pN f" fold, "pN cc" check/call, "pN cbr X" bet/raise TO X chips this street, "d db Cards" board.
+    Hole-card deals ("d dh ...") are optional and added automatically; hero_cards gives the acting player's cards.
+  * Amounts in chips; big_blind sets the unit. site/stakes pick the player pool (behaviour differs a lot).
+  * Player stats (VPIP etc.) are optional; missing ones use the site x stakes population value, which is what
+    the model saw for players with no history. The model was trained on stats shrunk toward the population
+    (stat = (made + K * pop) / (opportunities + K)), so pass shrunk values for small samples.
+The state is replayed with pokerkit: illegal actions, acting out of turn, or a state where nobody is to act raise
+ValueError.
+
+Models: action = models/main (no cards) or, with hero_cards, a whole-hand latent-card policy trained on ABS/ONG/PTY
+with the main model as a fixed offset and a preflop fold-monotonicity penalty: models/traj_v5_mono on every street
+(traj / traj_preflop can point preflop at a different model); fallback policy_v4 + premium rule preflop if traj is
+unavailable).
+Size = models/sizing_v2 or, with hero_cards, a card tilt of it: preflop models/sizing_cards_v1 (CardSizer, rescaled
+to the raising range on a first decision), postflop models/sizing_cards_post_v1 (PostCardSizer: hand-strength tilt,
+not rescaled, so its strength is uncertain). reasons = the main model's top feature contributions (LightGBM SHAP) for the
+chosen action: they explain the public-information part only.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from functools import cached_property
+from typing import Literal
+
+import numpy as np
+import pandas as pd
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from poker_player.features import (PLAYER_STATS, SITES, STAKES, build_features)
+from poker_player.models import ROOT, CardSizer, MainModel, Policy, PostCardSizer, SizeModel, TrajModel
+from poker_player.replay import replay_hand
+from poker_player.sizing import ALLIN, CONTEXTS, POST_BET, PREFLOP, SIZE_CLASSES, context
+
+CARD = r"[2-9TJQKA][cdhs]"
+SIZE_STATS = ["open_mult", "open_min_rate", "reraise_mult", "bet_frac", "postflop_raise_mult", "allin_rate"]
+# representative size per bucket: preflop / postflop raise = multiple of the bet level faced, bet = pot fraction
+PRE_MULT = [None, 2.5, 3.0, 3.5, 4.0, 5.0]          # None = minimum legal raise
+BET_FRAC = [0.33, 0.5, 0.7, 1.0, 1.5]
+RAISE_MULT = [None, 2.5, 4.0]
+
+
+class PlayerStats(BaseModel):
+    """Tendencies from the player's EARLIER hands (fractions, AF = postflop (bets + raises) / calls)."""
+    vpip: float | None = Field(None, ge=0, le=1)
+    pfr: float | None = Field(None, ge=0, le=1)
+    threebet: float | None = Field(None, ge=0, le=1)
+    limp: float | None = Field(None, ge=0, le=1)
+    fold_to_3bet: float | None = Field(None, ge=0, le=1)
+    cbet: float | None = Field(None, ge=0, le=1)
+    af: float | None = Field(None, ge=0)
+    hands_seen: float = Field(0, ge=0)
+    # sizing (only used for the acting player)
+    open_mult: float | None = Field(None, ge=1)          # usual open, x the bet faced
+    open_min_rate: float | None = Field(None, ge=0, le=1)
+    reraise_mult: float | None = Field(None, ge=1)
+    bet_frac: float | None = Field(None, ge=0)            # usual postflop bet, fraction of the pot
+    postflop_raise_mult: float | None = Field(None, ge=1)
+    allin_rate: float | None = Field(None, ge=0, le=1)
+    opens_seen: float = Field(0, ge=0)
+    bets_seen: float = Field(0, ge=0)
+
+
+class Player(BaseModel):
+    name: str | None = None
+    stack: float = Field(gt=0, description="starting stack in chips")
+    stats: PlayerStats | None = None
+
+
+class GameState(BaseModel):
+    site: Literal[tuple(SITES)] = "PS"
+    stakes: Literal[tuple(STAKES)]
+    big_blind: float = Field(gt=0)
+    small_blind: float = Field(gt=0)
+    ante: float = Field(0, ge=0)
+    players: list[Player] = Field(min_length=2, max_length=10)
+    actions: list[str] = []
+    hero_cards: str | None = Field(None, description="acting player's hole cards, e.g. 'AhKd'")
+    seat_count: int | None = Field(None, ge=2, le=10, description="table size (6-max, 9-max...) if known")
+
+    @field_validator("hero_cards")
+    @classmethod
+    def _cards(cls, v):
+        if v is not None and (not re.fullmatch(f"({CARD}){{2}}", v) or v[:2] == v[2:]):
+            raise ValueError(f"hero_cards must be two different cards like 'AhKd', got {v!r}")
+        return v
+
+    @field_validator("actions")
+    @classmethod
+    def _actions(cls, v):
+        pat = re.compile(rf"^(p\d+ (f|cc|cbr \d+(\.\d+)?)|d db ({CARD}){{1,3}}|d dh p\d+ (\?\?\?\?|({CARD}){{2}}))$")
+        for a in v:
+            if not pat.match(a.split("#")[0].strip()):
+                raise ValueError(f"bad action {a!r}: use 'pN f', 'pN cc', 'pN cbr X', 'd db Cards' or 'd dh pN Cards'")
+        return v
+
+    @model_validator(mode="after")
+    def _blinds(self):
+        if self.small_blind > self.big_blind:
+            raise ValueError("small_blind > big_blind")
+        return self
+
+
+class Decision(BaseModel):
+    player: int                                   # 1-based PHH seat of the acting player
+    position: str
+    street: str
+    to_call: float
+    action: Literal["fold", "check", "call", "bet", "raise"]
+    amount: float | None                          # bet/raise TO this many chips (call: chips put in)
+    size_bucket: str | None
+    action_probs: dict[str, float]
+    sizes: list[dict]                             # bucket, probability, representative raise-to amount
+    legal: dict
+    used_cards: bool
+    models: dict[str, str]
+    reasons: list[dict]
+
+
+class Predictor:
+    def __init__(self, main="models/main", policy="models/policy_v4", sizing="models/sizing_v2",
+                 card_sizing="models/sizing_cards_v1", post_card_sizing="models/sizing_cards_post_v1",
+                 traj="models/traj_v5_mono", traj_preflop="models/traj_v5_mono",
+                 population="models/population_v1.json", device=None):
+        """traj / traj_preflop: whole-hand latent-card policies used for actions with hero_cards postflop / preflop;
+        None (or missing files) falls back to policy (preflop, + premium rule) and the main model postflop."""
+        self.paths = {"main": main, "policy": policy, "sizing": sizing, "card_sizing": card_sizing,
+                      "post_card_sizing": post_card_sizing, "traj": traj, "traj_preflop": traj_preflop}
+        self._trajs = {}
+        self.device = device
+        self.population = json.loads((ROOT / population).read_text())
+        self.size_model = SizeModel(sizing)
+        self.columns = self.size_model.columns          # features_v4 (70) + 8 hero sizing columns
+        self.categories = self.size_model.meta["categories"]
+
+    @cached_property
+    def main(self) -> MainModel:
+        return MainModel(self.paths["main"])
+
+    def _traj(self, key: str) -> TrajModel | None:
+        p = self.paths[key]
+        if p not in self._trajs:
+            self._trajs[p] = TrajModel(p, main=self.main) if p and (ROOT / p / "model.pt").exists() else None
+        return self._trajs[p]
+
+    @property
+    def traj(self) -> TrajModel | None:
+        return self._traj("traj")
+
+    @property
+    def traj_preflop(self) -> TrajModel | None:
+        return self._traj("traj_preflop")
+
+    @cached_property
+    def policy(self) -> Policy:
+        return Policy(self.paths["policy"], device=self.device)
+
+    @cached_property
+    def card_sizer(self) -> CardSizer:
+        return CardSizer(self.paths["card_sizing"], base=self.size_model)
+
+    @cached_property
+    def post_card_sizer(self) -> PostCardSizer | None:
+        p = self.paths["post_card_sizing"]
+        return PostCardSizer(p, base=self.size_model) if p and (ROOT / p / "cards.txt").exists() else None
+
+    # ------------------------------------------------------------------ state -> features
+    def _replay(self, s: GameState):
+        """pokerkit replay with turn checks. Returns (state, full action list, actor index)."""
+        from pokerkit import Automation, NoLimitTexasHoldem
+
+        n = len(s.players)
+        blinds = [s.small_blind, s.big_blind] + [0] * (n - 2)
+        st = NoLimitTexasHoldem.create_state(
+            (Automation.ANTE_POSTING, Automation.BET_COLLECTION, Automation.BLIND_OR_STRADDLE_POSTING,
+             Automation.CARD_BURNING, Automation.HAND_KILLING, Automation.CHIPS_PUSHING, Automation.CHIPS_PULLING),
+            True, s.ante, blinds, s.big_blind, [p.stack for p in s.players], n)
+        acts = [a.split("#")[0].strip() for a in s.actions]
+        given = {int(a.split()[2][1:]) for a in acts if a.startswith("d dh")}
+        deals = [f"d dh p{i + 1} ????" for i in range(n) if i + 1 not in given]
+        full = deals + acts
+        import warnings
+
+        warnings.filterwarnings("ignore", message="A card being dealt", category=UserWarning)
+        try:
+            for a in full:
+                p = a.split()
+                if p[0] == "d":
+                    (st.deal_hole if p[1] == "dh" else st.deal_board)(p[-1])
+                    continue
+                i = int(p[0][1:]) - 1
+                if st.actor_index != i:
+                    raise ValueError(f"{a!r}: p{i + 1} is not to act (p{(st.actor_index or 0) + 1} is)"
+                                     if st.actor_index is not None else f"{a!r}: nobody is to act")
+                if p[1] == "f":
+                    st.fold()
+                elif p[1] == "cc":
+                    st.check_or_call()
+                else:
+                    amt = float(p[2])
+                    if st.can_complete_bet_or_raise_to():  # float rounding in stacks (e.g. 25.549999 vs 25.55)
+                        lo_, hi_ = (float(st.min_completion_betting_or_raising_to_amount),
+                                    float(st.max_completion_betting_or_raising_to_amount))
+                        tol = 1e-6 * max(1.0, hi_)
+                        amt = hi_ if 0 < amt - hi_ < tol else lo_ if 0 < lo_ - amt < tol else amt
+                    st.complete_bet_or_raise_to(amt)
+        except ValueError:
+            raise
+        except Exception as e:  # pokerkit raises ValueError mostly; normalize the rest
+            raise ValueError(f"illegal state: {e}") from e
+        if s.hero_cards:
+            board = "".join(a.split()[2] for a in acts if a.startswith("d db"))
+            dup = [s.hero_cards[k:k + 2] for k in (0, 2) if s.hero_cards[k:k + 2] in board]
+            if dup:
+                raise ValueError(f"hero_cards {dup} already on the board")
+        if st.actor_index is None:
+            raise ValueError("nobody is to act: the hand is over or the next board card must be dealt ('d db ...')")
+        return st, full, st.actor_index
+
+    def _stats(self, s: GameState, i: int) -> dict:
+        pop = self.population["by_site_stakes"].get(f"{s.site}|{s.stakes}", self.population["overall_median"])
+        given = s.players[i].stats or PlayerStats()
+        out = {k: (getattr(given, k) if getattr(given, k) is not None else pop[k])
+               for k in [x for x in PLAYER_STATS if x != "hands_seen"] + SIZE_STATS}
+        out.update(hands_seen=given.hands_seen, opens_seen=given.opens_seen, bets_seen=given.bets_seen)
+        return out
+
+    def features(self, s: GameState):
+        st, full, i = self._replay(s)
+        acts = full + [f"p{i + 1} cc"]                  # dummy action: replay emits the state BEFORE it
+        rows = replay_hand(acts, [p.stack for p in s.players],
+                           [s.small_blind, s.big_blind] + [0] * (len(s.players) - 2),
+                           [s.ante] * len(s.players), hand_id="api")
+        row = dict(rows[-1])
+        row.update(site=s.site, stakes=s.stakes, seat_count=float(s.seat_count) if s.seat_count else np.nan,
+                   date="", action="check", player=f"p{i + 1}")
+        X = build_features(pd.DataFrame([row]))
+        # player features: hero, opponents not folded, villain (last bettor/raiser still in, else the only opponent)
+        active = [k for k in range(len(s.players)) if st.statuses[k] and k != i]
+        stats = {k: self._stats(s, k) for k in range(len(s.players))}
+        last = next((int(r["seat"]) - 1 for r in reversed(rows[:-1]) if r["action"] in ("bet", "raise")), None)
+        vil = last if last in active else (active[0] if len(active) == 1 else None)
+        for st_name in PLAYER_STATS:
+            X[f"hero_{st_name}"] = np.float32(stats[i][st_name])
+            X[f"opp_{st_name}"] = np.float32(np.mean([stats[k][st_name] for k in active])) if active else np.nan
+            X[f"vil_{st_name}"] = np.float32(stats[vil][st_name]) if vil is not None else np.nan
+        for st_name in SIZE_STATS + ["opens_seen", "bets_seen"]:
+            X[f"hero_{st_name}"] = np.float32(stats[i][st_name])
+        for c, cats in self.categories.items():
+            codes = X[c].cat.codes.astype("float32") if X[c].dtype.name == "category" else X[c]
+            X[c] = codes.where(codes >= 0, np.nan)
+        x = X[self.columns].to_numpy(np.float32)
+        return x, row, st, i
+
+    # ------------------------------------------------------------------ predict
+    def predict(self, s: GameState, mode: Literal["sample", "argmax"] = "sample", seed: int | None = None,
+                n_reasons: int = 5) -> Decision:
+        x, row, st, i = self.features(s)
+        cols = self.columns
+        pre = row["street"] == "preflop"
+        to_call = float(st.checking_or_calling_amount or 0.0)
+        facing = to_call > 0
+        can_raise = st.can_complete_bet_or_raise_to()
+        lo = float(st.min_completion_betting_or_raising_to_amount) if can_raise else None
+        hi = float(st.max_completion_betting_or_raising_to_amount) if can_raise else None
+        traj_key = "traj_preflop" if pre else "traj"
+        traj = self._traj(traj_key) if s.hero_cards else None
+        used_cards = bool(pre and s.hero_cards)            # preflop card sizes (CardSizer)
+        post_cards = bool(not pre and s.hero_cards and self.post_card_sizer is not None)
+        models = {"action": self.paths["main"], "size": self.paths["sizing"]}
+        board = "".join(a.split()[2] for a in s.actions if a.startswith("d db"))
+
+        # action probabilities
+        if used_cards:
+            from poker_player.cards import hand_class
+            c = hand_class(s.hero_cards)
+        if traj is not None:
+            if pre:
+                pi = traj.preflop(x)                       # 1 x 169 x 3 (raising range for the size rescaling)
+                p = pi[0, c].astype(float)
+            else:
+                p = traj.predict(x, [s.hero_cards], [board])[0].astype(float)
+            models["action"] = f"{self.paths[traj_key]} (latent-card policy, + main-model offset)"
+        elif used_cards:
+            pi = self.policy.predict(x)
+            p = pi[0, c].astype(float)
+            models["action"] = f"{self.paths['policy']} (+ premium rule)"
+        else:
+            p = self.main.predict(x)[0].astype(float)
+        if not facing:
+            p[0] = 0.0                                  # never fold for free
+        if not can_raise:
+            p[2] = 0.0
+        p = p / p.sum()
+
+        # size distribution (given a bet/raise)
+        sizes = []
+        q = None
+        if can_raise:
+            if used_cards:
+                R = Policy.raise_range(pi) if x[0, cols.index("hero_acted_this_street")] == 0 else np.full((1, 169), np.nan)
+                q = self.card_sizer.predict(x, R)[0, c]
+                models["size"] = f"{self.paths['card_sizing']} (tilt of {self.paths['sizing']})"
+            elif post_cards:
+                from poker_player.cards import hand_class
+                from poker_player.handstrength import hand_features
+
+                hs = np.array([hand_features(s.hero_cards, board)], np.float32)
+                q = self.post_card_sizer.predict(x, hs, np.array([hand_class(s.hero_cards)]))[0]
+                models["size"] = f"{self.paths['post_card_sizing']} (hand-strength tilt of {self.paths['sizing']})"
+            else:
+                q = self.size_model.predict(x)[0]
+            q = q.astype(float)
+            level = float(max(st.bets))
+            pot = float(st.total_pot_amount)
+            amounts = {}
+            for k in np.flatnonzero(q > 0):
+                amounts[k] = self._amount(k, level, pot, to_call, float(st.bets[i]), lo, hi)
+            if lo == hi:                                # only an all-in raise is possible
+                q = np.zeros_like(q)
+                q[ALLIN] = 1.0
+                amounts = {ALLIN: hi}
+            sizes = [{"bucket": SIZE_CLASSES[k], "prob": float(q[k]), "raise_to": amounts[k]}
+                     for k in np.flatnonzero(q > 0)]
+
+        names = ["fold", "call" if facing else "check", "raise" if facing else "bet"]
+        rng = np.random.default_rng(seed)
+        a = int(rng.choice(3, p=p)) if mode == "sample" else int(np.argmax(p))
+        amount, bucket = None, None
+        if a == 1 and facing:
+            amount = min(to_call, float(st.stacks[i]))
+        if a == 2:
+            ks = np.array([SIZE_CLASSES.index(z["bucket"]) for z in sizes])
+            w = np.array([z["prob"] for z in sizes])
+            k = int(rng.choice(ks, p=w / w.sum())) if mode == "sample" else int(ks[np.argmax(w)])
+            bucket, amount = SIZE_CLASSES[k], next(z["raise_to"] for z in sizes if z["bucket"] == SIZE_CLASSES[k])
+
+        return Decision(player=i + 1, position=row["position"], street=row["street"], to_call=to_call,
+                        action=names[a], amount=amount, size_bucket=bucket,
+                        action_probs={names[j]: float(p[j]) for j in range(3) if facing or j > 0},
+                        sizes=sizes, legal={"fold": facing, "check": not facing, "call": facing,
+                                            "raise": can_raise, "min_raise_to": lo, "max_raise_to": hi},
+                        used_cards=used_cards or traj is not None or (post_cards and can_raise), models=models, reasons=self.reasons(x, a, n_reasons))
+
+    @staticmethod
+    def _amount(k, level, pot, to_call, put_in, lo, hi) -> float:
+        """Representative raise-to amount (chips) for bucket k, clipped to the legal range."""
+        if k == ALLIN:
+            return hi
+        if k < len(PREFLOP):
+            m = PRE_MULT[k]
+            v = lo if m is None else m * level
+        elif k < len(PREFLOP) + len(POST_BET):
+            v = put_in + BET_FRAC[k - len(PREFLOP)] * pot
+        else:
+            m = RAISE_MULT[k - len(PREFLOP) - len(POST_BET)]
+            v = lo if m is None else m * level
+        return float(round(min(max(v, lo), hi), 2))
+
+    def reasons(self, x: np.ndarray, a: int, n: int) -> list[dict]:
+        """Top main-model feature contributions (log-odds, SHAP) to action class a."""
+        contrib = self.main.booster.predict(x[:, :len(self.main.columns)], pred_contrib=True)[0]
+        k = len(self.main.columns) + 1
+        c = contrib[a * k:(a + 1) * k - 1]
+        top = np.argsort(-np.abs(c))[:n]
+        out = []
+        for j in top:
+            name, v = self.main.columns[j], x[0, j]
+            if name in self.categories and np.isfinite(v):
+                v = self.categories[name][int(v)]
+            out.append({"feature": name, "value": None if isinstance(v, float) and not np.isfinite(v) else
+                        (v if isinstance(v, str) else round(float(v), 4)), "contribution": round(float(c[j]), 4)})
+        return out
+
+
+__all__ = ["GameState", "Player", "PlayerStats", "Decision", "Predictor", "CONTEXTS", "context"]

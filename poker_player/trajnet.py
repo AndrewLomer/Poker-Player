@@ -1,0 +1,165 @@
+"""Latent-card policy over whole hands: pi(fold, check/call, bet/raise | hole-card combo, public state), all streets.
+
+Trained by scripts/train_traj.py on whole-hand trajectories (scripts/build_traj_data.py). The hole cards are one latent
+variable per player-hand: a hidden trajectory's likelihood is sum_c prior(c) prod_t pi(a_t | c, x_t).
+
+Network: x -> MLP -> h; card input (combo features on the board, or the hand class preflop) -> MLP -> g;
+logits(c, x) = out(gelu(A h + g(c))) + base(h) [+ main model log probs as a fixed offset, --main-offset]. The interaction is one layer so that all 1,326 combos can be scored
+for every postflop decision; preflop only the 169 hand classes are scored and broadcast to combos.
+
+Preflop monotonicity (--mono in train_traj.py): the data barely identify how often strong hands fold preflop (hand
+reading only sees showdown hands, which never folded), and unconstrained training on all data let AA fold 2-10%
+unopened and more than QQ (traj_v4). `mono_penalty` penalises log P(fold) of a hand exceeding that of a hand it
+dominates, over a partial order of the 169 classes (`dominance_edges`).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+from torch import nn
+
+from poker_player.cards import N_CLASSES
+from poker_player.combos import COMBO_CARDS, N_COMBOS, combo_class, combo_features
+
+CARD_IN = 31          # card_numeric() width
+CLASS_NUM = 5         # pair, suited, high, low, preflop equity
+
+_CC = None
+
+
+def combo_classes(dev) -> torch.Tensor:
+    global _CC
+    if _CC is None:
+        _CC = torch.as_tensor(combo_class())
+    return _CC.to(dev)
+
+
+def combo_bits(dev) -> torch.Tensor:
+    """1326 int64 bitmasks of each combo's two cards."""
+    C = torch.as_tensor(COMBO_CARDS)
+    return ((torch.ones_like(C[:, 0]) << C[:, 0]) | (torch.ones_like(C[:, 1]) << C[:, 1])).to(dev)
+
+
+def class_numeric() -> torch.Tensor:
+    from poker_player.sizing import card_features
+
+    cf = torch.as_tensor(card_features(np.arange(N_CLASSES)), dtype=torch.float32)   # class, pair, suited, hi, lo, eq
+    return torch.stack([cf[:, 1], cf[:, 2], cf[:, 3] / 12, cf[:, 4] / 12, cf[:, 5]], 1)
+
+
+def card_numeric(H: torch.Tensor | None, shape=None, dev=None) -> torch.Tensor:
+    """HS_COLS tensor (..., 14) -> (..., CARD_IN) network input; H None = preflop (all zero but the preflop flag)."""
+    if H is None:
+        out = torch.zeros(*shape, CARD_IN, device=dev)
+        out[..., -1] = 1.0
+        return out
+    cat, bcat, imp, pk, kick = H[..., 0], H[..., 1], H[..., 2], H[..., 3], H[..., 4]
+    parts = [F.one_hot(cat.long(), 9).float(), (bcat / 8)[..., None], imp[..., None],
+             F.one_hot(pk.long(), 6).float(), (torch.nan_to_num(kick, 0.0) / 14)[..., None],
+             torch.isnan(kick).float()[..., None], H[..., 5:11],
+             F.one_hot(H[..., 11].long().clamp(0, 2), 3).float(), (H[..., 12] / 2)[..., None], H[..., 13:14],
+             torch.zeros_like(cat)[..., None]]
+    return torch.cat(parts, -1)
+
+
+def dominance_edges() -> tuple[torch.Tensor, torch.Tensor]:
+    """(strong, weak) class index pairs: the strong hand should fold no more often than the weak one in any spot.
+    Pairs: RR >= (R-1)(R-1) and RR >= R(R-1)s. Same ranks: suited >= offsuit. Non-pairs of the same suitedness:
+    (h, l) >= (h-1, l-1) (same gap, both cards higher) and (h, l) >= (h, l-1) (better kicker), except A6 >= A5
+    (wheel aces are often played more)."""
+    from poker_player.cards import NAME_TO_CLASS, RANKS
+
+    R = RANKS
+    pair = lambda r: R[r] * 2                          # noqa: E731
+    nonp = lambda h, l, s: R[h] + R[l] + s             # noqa: E731
+    E = []
+    for r in range(1, 13):
+        E += [(pair(r), pair(r - 1)), (pair(r), nonp(r, r - 1, "s"))]
+    for h in range(1, 13):
+        for l in range(h):
+            E.append((nonp(h, l, "s"), nonp(h, l, "o")))
+            for sfx in "so":
+                if l >= 1:
+                    E.append((nonp(h, l, sfx), nonp(h - 1, l - 1, sfx)))
+                    if not (h == 12 and l == 4):
+                        E.append((nonp(h, l, sfx), nonp(h, l - 1, sfx)))
+    st = torch.tensor([NAME_TO_CLASS[a] for a, _ in E])
+    wk = torch.tensor([NAME_TO_CLASS[b] for _, b in E])
+    return st, wk
+
+
+def mono_penalty(lp_pre: torch.Tensor, edges) -> torch.Tensor:
+    """lp_pre (n, 169, 3) log pi per hand class -> (n,) summed violations max(0, log P(fold|strong) - log P(fold|weak))."""
+    st, wk = edges
+    f = lp_pre[..., 0]
+    return F.relu(f[:, st] - f[:, wk]).sum(1)
+
+
+class TrajNet(nn.Module):
+    def __init__(self, n_num: int, cat_sizes: list[int], hidden: int = 512, layers: int = 3, width: int = 128,
+                 card_hidden: int = 128, emb: int = 8, class_emb: int = 16):
+        super().__init__()
+        self.embs = nn.ModuleList(nn.Embedding(s, emb) for s in cat_sizes)
+        blocks, d = [], n_num + emb * len(cat_sizes)
+        for _ in range(layers):
+            blocks += [nn.Linear(d, hidden), nn.LayerNorm(hidden), nn.GELU(), nn.Dropout(0.1)]
+            d = hidden
+        self.body = nn.Sequential(*blocks)
+        self.A = nn.Linear(hidden, width)
+        self.base = nn.Linear(hidden, 3)
+        self.cls_emb = nn.Embedding(N_CLASSES, class_emb)
+        self.card = nn.Sequential(nn.Linear(CARD_IN + class_emb + CLASS_NUM, card_hidden), nn.GELU(),
+                                  nn.Linear(card_hidden, card_hidden), nn.GELU(), nn.Linear(card_hidden, width))
+        self.out = nn.Linear(width, 3)
+        self.register_buffer("cls_num", class_numeric())
+
+    def encode_x(self, num, cat):
+        h = self.body(torch.cat([num] + [e(cat[:, i]) for i, e in enumerate(self.embs)], 1))
+        return self.A(h), self.base(h)
+
+    def encode_cards(self, card_num: torch.Tensor, cls: torch.Tensor) -> torch.Tensor:
+        return self.card(torch.cat([card_num, self.cls_emb(cls), self.cls_num[cls]], -1))
+
+    def logp(self, a, base, g, facing, off=None):
+        """a (N, W), base (N, 3), g (N, K, W) or (K, W), facing (N,) bool, off (N, 3) optional fixed offset (the
+        main model's log probabilities) -> (N, K, 3) log pi."""
+        z = F.gelu(a[:, None, :] + (g if g.dim() == 3 else g[None]))
+        logits = (self.out(z) + base[:, None, :]).float()
+        if off is not None:
+            logits = logits + off[:, None, :].float()
+        # no hard fold mask when not facing a bet: such folds happen in the data (0.06-0.2%); a mask cost ~27 nats
+        # each (traj_v1/v2). The API zeroes them at prediction time.
+        return F.log_softmax(logits, -1)
+
+    def preflop_card_enc(self, dev):
+        cls = torch.arange(N_CLASSES, device=dev)
+        return self.encode_cards(card_numeric(None, (N_CLASSES,), dev), cls)          # (169, W)
+
+    def postflop_card_enc(self, boards: torch.Tensor):
+        """boards (U, 5) card ids -> (U, 1326, W) combo encodings."""
+        H, _ = combo_features(boards)
+        cls = combo_classes(boards.device)
+        return self.encode_cards(card_numeric(H), cls[None].expand(len(boards), -1))
+
+    def decision_logp(self, num, cat, facing, pre, boards, off=None):
+        """log pi for every combo: (N, 1326, 3). pre (N,) bool; boards (N, 5) (ignored preflop). The preflop rows'
+        per-class (n_pre, 169, 3) log pi are kept in self.last_pre_lp (for mono_penalty)."""
+        self.last_pre_lp = None
+        dev = num.device
+        a, base = self.encode_x(num, cat)
+        out = torch.empty(len(num), N_COMBOS, 3, device=dev)
+        cc = combo_classes(dev)
+        ip = torch.nonzero(pre).squeeze(1)
+        if len(ip):
+            lp = self.logp(a[ip], base[ip], self.preflop_card_enc(dev), facing[ip],
+                           None if off is None else off[ip])                              # (n, 169, 3)
+            out[ip] = lp[:, cc]
+            self.last_pre_lp = lp
+        iq = torch.nonzero(~pre).squeeze(1)
+        if len(iq):
+            ub, inv = torch.unique(boards[iq], dim=0, return_inverse=True)
+            g = self.postflop_card_enc(ub)
+            out[iq] = self.logp(a[iq], base[iq], g[inv], facing[iq], None if off is None else off[iq])
+        return out

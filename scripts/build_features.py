@@ -37,15 +37,23 @@ sys.path.insert(0, str(ROOT))
 SPLITS = ["train", "val", "test"]
 
 
-def featurize(files: list[str], cutoff: str, stats_dir: str = "") -> dict:
-    """Worker: files -> {split: (X float32, y int8)} plus column info."""
+def load_features(files: list[str], cutoff: str, stats_dir: str = "", extra_cols: tuple[str, ...] = (),
+                  row_filter=None):
+    """Read decision files, assign splits, build features (player features need ALL rows of a file,
+    so rows are filtered only afterwards).
+
+    row_filter: optional function(df) -> bool mask, applied together with the split filter.
+    Returns X (category columns as float codes, NaN = missing), y, split (0 train / 1 val / 2 test),
+    the extra_cols of the kept rows, the category lists, and the number of rows read.
+    """
     import pandas as pd
     import pyarrow as pa
     import pyarrow.parquet as pq
 
     from poker_player.features import INPUT_COLUMNS, build_features, labels, player_bucket, player_features
 
-    cols = INPUT_COLUMNS + (["hand_id"] if stats_dir else [])
+    extra = [c for c in extra_cols if c not in INPUT_COLUMNS]
+    cols = INPUT_COLUMNS + extra + (["hand_id"] if stats_dir and "hand_id" not in extra else [])
     tables, P = [], []
     for f in files:
         t = pq.read_table(f, columns=cols)
@@ -54,7 +62,8 @@ def featurize(files: list[str], cutoff: str, stats_dir: str = "") -> dict:
             dec["hand_idx"] = dec["hand_id"].str.rsplit("/", n=1).str[1].astype("int32")
             dealt = pd.read_parquet(Path(stats_dir) / Path(f).parent.name / Path(f).name)
             P.append(player_features(dec, dealt))
-            t = t.drop(["hand_id"])
+            if "hand_id" not in extra:
+                t = t.drop(["hand_id"])
         tables.append(t)
     t = pa.concat_tables(tables, promote_options="permissive")
     df = t.to_pandas()
@@ -72,6 +81,8 @@ def featurize(files: list[str], cutoff: str, stats_dir: str = "") -> dict:
     split[(bucket >= 10) & (bucket < 20) & late] = 1
     split[(bucket < 10) & late] = 2
     keep = split >= 0
+    if row_filter is not None:
+        keep &= np.asarray(row_filter(df), dtype=bool)
     df = df[keep]
     split = split[keep]
 
@@ -86,6 +97,12 @@ def featurize(files: list[str], cutoff: str, stats_dir: str = "") -> dict:
     for c in cat_cols:
         codes = X[c].cat.codes.astype("float32")
         X[c] = codes.where(codes >= 0, np.nan)
+    return X, y, split, df[list(extra_cols)].reset_index(drop=True), cats, n_read
+
+
+def featurize(files: list[str], cutoff: str, stats_dir: str = "") -> dict:
+    """Worker: files -> {split: (X float32, y int8)} plus column info."""
+    X, y, split, _, cats, n_read = load_features(files, cutoff, stats_dir)
     arr = X.to_numpy(dtype=np.float32)
     out = {"columns": list(X.columns), "categories": cats, "n_read": n_read}
     for k, name in enumerate(SPLITS):
@@ -97,7 +114,7 @@ def featurize(files: list[str], cutoff: str, stats_dir: str = "") -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--input", default="data/processed/decisions_v2")
-    ap.add_argument("--output", default="data/processed/features_v3")
+    ap.add_argument("--output", default="data/processed/features_v4")
     ap.add_argument("--stats", default="data/processed/player_stats_v1", help='"" = no player features')
     ap.add_argument("--cutoff", default="2009-07-18")
     ap.add_argument("--chunk-files", type=int, default=40)

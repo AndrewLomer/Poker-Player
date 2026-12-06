@@ -1,6 +1,6 @@
 """Slice analysis and calibration of a trained main model on the test split (no retraining).
 
-    python scripts/eval_main.py --model models/main_10M --out reports/eval
+    python scripts/eval_main.py --model models/main --out reports/eval/main
 
 For each slice: rows, log loss and accuracy of the model and of the lookup-table
 baseline (street x facing x position x raises, fit on the first 5M train rows exactly
@@ -73,8 +73,8 @@ def md(df: pd.DataFrame, floatfmt: dict | None = None) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--model", default="models/main_10M")
-    ap.add_argument("--features", default="data/processed/features_v2")
+    ap.add_argument("--model", default="models/main")
+    ap.add_argument("--features", default="data/processed/features_v4")
     ap.add_argument("--out", default="reports/eval")
     ap.add_argument("--threads", type=int, default=12)
     args = ap.parse_args()

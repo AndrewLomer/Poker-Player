@@ -4,6 +4,7 @@ channels:
 dependencies:
   - python=3.12
   - pip
+  - pydantic>=2
   - pip:
       - pokerkit
       - pandas
@@ -13,3 +14,7 @@ dependencies:
       - lightgbm
       - jupyter
       - ipykernel
+      - pytest
+      # GPU build (RTX 50xx needs CUDA 12.8+); on a CPU-only machine drop the index line
+      - --extra-index-url https://download.pytorch.org/whl/cu128
+      - torch
