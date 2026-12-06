@@ -4,6 +4,24 @@ Model that imitates what human No-Limit Hold'em **cash-game** players actually d
 (behavioral cloning), NOT what GTO says. Switched from tournaments to cash because
 public cash data is far easier to get.
 
+## Setup
+
+```bash
+conda env create -f environment.yml
+conda activate poker
+python scripts/download_models.py   # trained models (~100 MB) from the models-v1 GitHub release into models/
+pytest
+```
+
+## Usage
+
+```bash
+python -m poker_player.cli predict --players 6 --stakes 100NLH --actions "p3 f, p4 f, p5 cbr 3" --hero AhKd
+python -m poker_player.cli play     # interactive
+```
+
+From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
+
 ## Environment
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
