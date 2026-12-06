@@ -372,6 +372,8 @@ class Predictor:
 
     def reasons(self, x: np.ndarray, a: int, n: int) -> list[dict]:
         """Top main-model feature contributions (log-odds, SHAP) to action class a."""
+        if n <= 0:                                      # SHAP is ~0.35 s per call: skip it when nothing is asked
+            return []
         contrib = self.main.booster.predict(x[:, :len(self.main.columns)], pred_contrib=True)[0]
         k = len(self.main.columns) + 1
         c = contrib[a * k:(a + 1) * k - 1]
