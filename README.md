@@ -283,4 +283,16 @@ public cash data is far easier to get.
     4.9%, AKo UTG 5.2%). Postflop spot checks = v4 within 1-3 pts. v3/v4/v6 kept on disk, unused.
   * Next: other sites (FTP/IPN need a river muck model).
   River sizing is still weakest (1.27).
+- End-to-end API eval (task 7.1, 2026-12-06): `scripts/eval_api.py --files-per-folder 4 --max-dec-per-file 300
+  --cards` -> reports/eval/api (report.md, decisions.parquet; 24 min). Test-player decisions rebuilt from raw hands as
+  GameStates with every player's earlier-hand stats (player_stats_v1 by hand_idx, sizing_stats_v1 by hand_id) and
+  scored through Predictor.predict. iPoker skipped (API needs stacks); FTP 100/200NL, ONG 50/100NL, PS 25NL have no
+  post-cutoff hands. 30,970 decisions, 28 folders: action loss 0.6275, acc 72.3%; size loss 0.865 (acc 65.6%) on 6,178
+  bets/raises; joint 0.800 per decision. River weakest (size 1.21, size acc 46%, action acc 66%). Per site joint: FTP
+  0.749, PS 0.799, ABS 0.806, PTY 0.807, ONG 0.847. API = components: action 0.6275 vs main 0.6262, size 0.8649 vs
+  sizing_v2 0.8650; the whole action gap is the fold-for-free rule (6 folds in 7,088 free-check spots get p = 0;
+  without them API 0.62493 vs main 0.62511).
+  DECISION (user, 2026-12-06): keep P(fold) = 0 when checking is free (costs 0.0026 nats/decision; cleaner play).
+  With hero cards on shown hands (selected on later actions, so the action loss there is biased): size loss
+  0.912 vs 0.921 public. Profiling found Predictor.reasons ran SHAP even for n_reasons=0 (0.35 s/call): fixed.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

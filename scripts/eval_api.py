@@ -185,7 +185,7 @@ def main() -> None:
     P.features = feats
     rng = random.Random(a.seed)
     rows = []
-    folders = sorted(Path(f).name for f in glob.glob(str(ROOT / "data/raw/handhq/*")) if Path(f).name[:3] in a.sites)
+    folders = sorted(Path(f).name for f in glob.glob(str(ROOT / "data/raw/handhq/*")) if Path(f).name.split("-")[0] in a.sites)
     for folder in folders:
         raws = sorted(glob.glob(str(ROOT / "data/raw/handhq" / folder / "*" / "*.phhs")))
         # files whose decisions include post-cutoff hands; the late period is the end of each folder's date range
@@ -214,6 +214,13 @@ def main() -> None:
              "```", pub.to_string(float_format=lambda v: f"{v:.4f}"), "```", "",
              "## API vs raw component models on the same rows", "",
              "```", comp.to_string(index=False, float_format=lambda v: f"{v:.4f}"), "```", ""]
+    z, free = df["pub_a0"], ~df["facing"]
+    lines += [f"The API gives folding when checking is free probability 0 (a design choice). Real players did it "
+              f"{int((free & (df['label'] == 0)).sum())} times in {int(free.sum()):,} free-check spots; those rows "
+              f"score at the 1e-6 floor. Without the {int(z.sum())} rows the API gave probability 0: API "
+              f"{df.loc[~z, 'pub_a'].mean():.5f} vs main model {df.loc[~z, 'main_a'].mean():.5f}, so the rule "
+              f"costs {df['pub_a'].mean() - df.loc[~z, 'pub_a'].mean():.5f} nats per decision and the rest of "
+              f"the API adds no error.", ""]
     summary = {"public": json.loads(pub.to_json(orient="index"))}
     if a.cards and "card_a" in df:
         sub = df[df["card_a"].notna()]
