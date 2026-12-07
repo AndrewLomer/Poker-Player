@@ -385,5 +385,17 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
     (C -0.014 / -0.016; B -0.015 / -0.014). So the showdown model's winner deficit is real (~4 SE), it removes ~2/3 of
     the loser bias, and over all shown hands it ties the naive model. Card-conditional action loss over all shown
     hands A 0.5174 / A2 0.5175 / B 0.5213 / C 0.5203 / C2 0.5208 (val). Predictive action loss differs by seed as much
-    as by model (val A -0.230% vs A2 -0.203% vs main), so it cannot rank B and C. Cause of the winner deficit unknown.
+    as by model (val A -0.230% vs A2 -0.203% vs main), so it cannot rank B and C.
+  * Winner deficit DIAGNOSED (2026-12-07; scripts/syn_diag_winners.py, scripts/syn_diag_decisions.py; val + test
+    pooled, paired vs A): NOT a bug; it is the information hiding destroys. (1) C's deficit is uniform: winners whose
+    opponent was hidden -0.017 vs shown -0.018, same across situations, hand categories and hand lengths; losers
+    shown / hidden -0.011 / -0.014. B's error is local instead (hidden losers -0.044, river-caller winners +0.035).
+    (2) Joint gradient clipping ruled out: show-model gradient 0.003 vs network 0.17-14, clip never binds on it.
+    (3) Card-conditional action loss by street x action: C's extra loss is only on CALLS facing a bet before the
+    river (C / C2: preflop +0.006 / +0.010, flop +0.010 / +0.014, turn +0.009 / +0.013), i.e. the lines of later
+    losers, whose cards are hidden; on the river, raises and checks C = A within noise. B has the same early-call cost
+    (+0.004 / +0.012 / +0.010) PLUS bias where hiding depends on cards: raises flop +0.019, turn +0.066, river +0.080,
+    river calls +0.028, checks -0.010..-0.015 (over-confident). Its bias toward reading showdown lines as strong is
+    what makes it look good on winners. Conclusion: the showdown model is unbiased and keeps the information that is
+    left; hidden losers are worth less than shown ones, but naive training would add systematic river errors.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).
