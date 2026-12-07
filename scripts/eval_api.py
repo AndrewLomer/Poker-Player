@@ -235,7 +235,7 @@ def main() -> None:
                   "These players almost all reached showdown, so the rows are selected on later actions (they never "
                   "folded later): action loss here rewards predicting few folds and is NOT an unbiased accuracy. "
                   "Size loss is less affected. The unbiased action comparison is scripts/diag_traj.py "
-                  "(traj_v7_river test -0.39% vs the main model, cards marginalised).", "",
+                  "(traj_v8_all test -0.37% vs the main model over all six sites, cards marginalised).", "",
                   "```", both.to_string(float_format=lambda v: f"{v:.4f}"), "", by_site.to_string(
                       float_format=lambda v: f"{v:.4f}"), "```", ""]
         summary["cards"] = json.loads(both.to_json(orient="index"))

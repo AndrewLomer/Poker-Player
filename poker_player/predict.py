@@ -19,9 +19,9 @@ GameState follows PHH (the training data's format):
 The state is replayed with pokerkit: illegal actions, acting out of turn, or a state where nobody is to act raise
 ValueError.
 
-Models: action = models/main (no cards) or, with hero_cards, a whole-hand latent-card policy trained on ABS/ONG/PTY
-with the main model as a fixed offset and preflop + river fold-monotonicity penalties: models/traj_v7_river on every
-street
+Models: action = models/main (no cards) or, with hero_cards, a whole-hand latent-card policy trained on all six sites
+(showdown-outcome model for PS/FTP/IPN, where losers' cards are often hidden) with the main model as a fixed offset and
+preflop + river fold-monotonicity penalties: models/traj_v8_all on every street
 (traj / traj_preflop can point preflop at a different model); fallback policy_v4 + premium rule preflop if traj is
 unavailable).
 Size = models/sizing_v2 or, with hero_cards, a card tilt of it: preflop models/sizing_cards_v1 (CardSizer, rescaled
@@ -134,7 +134,7 @@ class Decision(BaseModel):
 class Predictor:
     def __init__(self, main="models/main", policy="models/policy_v4", sizing="models/sizing_v2",
                  card_sizing="models/sizing_cards_v1", post_card_sizing="models/sizing_cards_post_v1",
-                 traj="models/traj_v7_river", traj_preflop="models/traj_v7_river",
+                 traj="models/traj_v8_all", traj_preflop="models/traj_v8_all",
                  population="models/population_v1.json", device=None):
         """traj / traj_preflop: whole-hand latent-card policies used for actions with hero_cards postflop / preflop;
         None (or missing files) falls back to policy (preflop, + premium rule) and the main model postflop."""

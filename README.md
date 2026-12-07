@@ -9,7 +9,7 @@ public cash data is far easier to get.
 ```bash
 conda env create -f environment.yml
 conda activate poker
-python scripts/download_models.py   # trained models (~100 MB) from the models-v2 GitHub release into models/
+python scripts/download_models.py   # trained models (~100 MB) from the models-v3 GitHub release into models/
 pytest
 ```
 
@@ -421,5 +421,9 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
   37-40%, PS all-in 53-54%, PS river callers 39% / 31% / 27%, clean sites ~99-100%.
   Spot tests: v8_all passes all 36 and is more even across sites (AA fold vs 3-bet: v7 IPN 5.7%, PS 4.7% -> v8_all
   0.7%, 1.6%; AKo UTG fold IPN 8.9% -> 1.7%; river vs bet nut straight 0.7% / set 1.5-1.8% everywhere, v7 0.4-2.6% /
-  1.1-5.3%). NOT YET in the API (needs a models-v3 release).
+  1.1-5.3%).
+  IN THE API (2026-12-08): Predictor traj = traj_preflop = models/traj_v8_all, TrajModel default; spot-test brackets
+  re-measured (worst site: AA fold vs 3-bet 2.2%, river vs bet nuts 0.8% / set 1.8%; closest to a bound: 33 folds to
+  a river bet 54% on IPN vs > 50%). Models release models-v3 (dist/poker-player-models-v3.tar.gz, same files as v2
+  with traj_v8_all incl. show.pt instead of traj_v7_river; scripts/download_models.py TAG/NAME/SHA256 updated).
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).
