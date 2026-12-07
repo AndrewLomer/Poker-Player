@@ -7,6 +7,7 @@ hidden: -log sum_c prior(c) prod_t pi(a_t | c, x_t). prior = uniform over combos
 other players' showdown cards. Valid because on the training sites cards are shown iff the hand reaches showdown
 (missing at random given the public sequence; see build_traj_data.py).
 --mono W adds W * (summed preflop fold-monotonicity violations per trajectory, trajnet.mono_penalty) to the loss;
+--river-mono W adds W * (summed river fold-monotonicity violations per trajectory, trajnet.river_mono_penalty);
 --init PATH starts from a trained model.pt (fine-tuning).
 
 Evaluation (val/test, reports/traj/<out>.md):
@@ -35,7 +36,8 @@ sys.path.insert(0, str(ROOT))
 from poker_player.cards import CLASS_NAMES, NAME_TO_CLASS  # noqa: E402
 from poker_player.combos import N_COMBOS  # noqa: E402
 from poker_player.nets import Prep  # noqa: E402
-from poker_player.trajnet import TrajNet, combo_bits, combo_classes, dominance_edges, mono_penalty  # noqa: E402
+from poker_player.trajnet import (TrajNet, combo_bits, combo_classes, dominance_edges, mono_penalty,  # noqa: E402
+                                  river_mono_penalty)
 
 
 class Split:
@@ -97,7 +99,7 @@ def board_bits(board: torch.Tensor) -> torch.Tensor:
     return torch.where(board >= 0, one << board.clamp(min=0), torch.zeros_like(board)).sum(1)
 
 
-def traj_loss(model, b, bits, mono=0.0, edges=None):
+def traj_loss(model, b, bits, mono=0.0, edges=None, river_mono=0.0):
     """Mean negative log likelihood per trajectory (+ mono * preflop monotonicity violations per trajectory, also
     stored in model.last_mono), and the per-decision log pi (N, 1326, 3)."""
     lp = model.decision_logp(b["num"], b["cat"], b["facing"], b["pre"], b["board"], b["off"])
@@ -115,6 +117,11 @@ def traj_loss(model, b, bits, mono=0.0, edges=None):
         pen = mono_penalty(model.last_pre_lp.float(), edges).sum() / len(ll)
         model.last_mono = float(pen)
         loss = loss + mono * pen
+    model.last_rmono = 0.0
+    if river_mono and model.last_river is not None:
+        pen = river_mono_penalty(*model.last_river).sum() / len(ll)
+        model.last_rmono = float(pen)
+        loss = loss + river_mono * pen
     return loss, lp, la, S, logprior
 
 
@@ -212,6 +219,7 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--main-offset", action="store_true", help="add the main model's log probs as a fixed offset")
     ap.add_argument("--mono", type=float, default=0.0, help="weight of the preflop fold-monotonicity penalty")
+    ap.add_argument("--river-mono", type=float, default=0.0, help="weight of the river fold-monotonicity penalty")
     ap.add_argument("--init", default=None, help="model.pt to start from")
     ap.add_argument("--max-minutes", type=float, default=0, help="stop training after this long (0 = no limit)")
     args = ap.parse_args()
@@ -270,7 +278,7 @@ def main() -> None:
     order = [ci for ep in range(args.epochs)
              for ci in (([0] + list(rng.permutation(np.arange(1, len(chunks))))) if ep == 0 else rng.permutation(len(chunks)))]
     loaded = {0: tr}
-    step, hist, stop, run, run_m, n_dec = 0, [], False, 0.0, 0.0, 0
+    step, hist, stop, run, run_m, run_r, n_dec = 0, [], False, 0.0, 0.0, 0.0, 0
     for oi, ci in enumerate(order):
         ep = oi // len(chunks)
         tr = loaded.pop(ci) if ci in loaded else fut.result()
@@ -283,17 +291,18 @@ def main() -> None:
         for i in range(0, tr.T, args.batch):
             b = tr.batch(perm[i:i + args.batch], dev)
             with torch.autocast("cuda", dtype=torch.bfloat16):
-                loss, *_ = traj_loss(model, b, bits, args.mono, edges)
+                loss, *_ = traj_loss(model, b, bits, args.mono, edges, args.river_mono)
             opt.zero_grad(set_to_none=True)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step(); sched.step(); step += 1
             run = 0.98 * run + 0.02 * float(loss) if step > 1 else float(loss)
             run_m = 0.98 * run_m + 0.02 * model.last_mono if step > 1 else model.last_mono
+            run_r = 0.98 * run_r + 0.02 * model.last_rmono if step > 1 else model.last_rmono
             if step % 500 == 0:
                 v = val_nll()
-                hist.append({"step": step, "train": run, "mono": run_m, "val": v, "min": (time.time() - t0) / 60})
-                print(f"ep {ep} step {step}/{steps} train {run:.4f} mono {run_m:.4f} val {v:.4f} | {time.time() - t0:.0f}s "
+                hist.append({"step": step, "train": run, "mono": run_m, "river_mono": run_r, "val": v, "min": (time.time() - t0) / 60})
+                print(f"ep {ep} step {step}/{steps} train {run:.4f} mono {run_m:.4f} rmono {run_r:.4f} val {v:.4f} | {time.time() - t0:.0f}s "
                       f"| gpu {torch.cuda.max_memory_allocated() / 1e9:.1f} GB", flush=True)
             if args.max_minutes and time.time() - t0 > 60 * args.max_minutes:
                 stop = True

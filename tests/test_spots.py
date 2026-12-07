@@ -4,8 +4,9 @@ The log-loss metrics cannot catch some failures. traj_v4 scored well but let AA 
 the data barely pin down how often strong hands fold. These tests pin that and similar behaviour down, on
 every site the API accepts, in a 100NL 6-max table of unknown players (100 bb stacks).
 
-Bounds leave room around the current model (traj_v5_mono; values measured 2026-12-06 in brackets, worst site)
-while still failing on the kinds of error seen before (v4: AA vs a 3-bet folds 23-43%; v6: 15%).
+Bounds leave room around the current model (traj_v7_river; values measured 2026-12-07 in brackets, worst site)
+while still failing on the kinds of error seen before (v4: AA vs a 3-bet folds 23-43%; v6: 15%; v5_mono: the river
+nut straight folds 6-15% to a bet). iPoker (IPN) is usually the worst site: the card model never saw its data.
 """
 
 from pathlib import Path
@@ -96,18 +97,18 @@ def test_river_value_bets_and_folds(P, site):
     assert all(p["fold"] == 0.0 for p in checked.values())               # never fold when checking is free
     assert checked["nuts"]["raise"] > 0.90 and checked["set"]["raise"] > 0.90   # [0.95]
     assert checked["AK"]["raise"] > checked["air"]["raise"] + 0.3         # [0.83 vs 0.29]
-    assert checked["33"]["raise"] < 0.25                                  # [0.12]
+    assert checked["33"]["raise"] < 0.25                                  # [0.11]
     facing = {h: probs(P, "river vs bet", h, site) for h in ["nuts", "air", "33"]}
     assert facing["air"]["fold"] > 0.85                                   # [0.94]
     assert facing["33"]["fold"] > 0.50                                    # [0.65]
-    assert facing["nuts"]["fold"] < 0.20                                  # [0.15] guard; see the xfail below
 
 
-@pytest.mark.xfail(strict=True, reason="known weakness (2026-12-06): the river nut straight folds 6-15% to a bet "
-                                       "and a set 6-10%; real players almost never do. Remove the xfail once fixed.")
-def test_river_nuts_never_fold():
-    from poker_player.predict import Predictor
 
-    P = Predictor()
-    worst = max(probs(P, "river vs bet", h, s)["fold"] for s in SITES for h in ["nuts", "set"])
-    assert worst < 0.03
+@pytest.mark.parametrize("site", SITES)
+def test_strong_river_hands_rarely_fold(P, site):
+    """Facing a river bet the nut straight and a set almost never fold, and stronger made hands fold no more often than
+    weaker ones (traj_v7_river's river monotonicity penalty; v5_mono folded the nuts 6-15%)."""
+    f = {h: probs(P, "river vs bet", h, site)["fold"] for h in ["nuts", "set", "AK"]}
+    assert f["nuts"] < 0.05                                               # [0.03 IPN, <= 0.01 elsewhere]
+    assert f["set"] < 0.08                                                # [0.05 IPN, <= 0.02 elsewhere]
+    assert f["nuts"] <= f["set"] <= f["AK"]

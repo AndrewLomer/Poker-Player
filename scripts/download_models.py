@@ -3,7 +3,7 @@
     python scripts/download_models.py            # skips if the models are already there
     python scripts/download_models.py --force    # re-download
 
-The archive (built with `tar -czf dist/poker-player-models-v1.tar.gz models/...`) holds only what
+The archive (built with `tar -czf dist/poker-player-models-v2.tar.gz models/...`) holds only what
 poker_player.predict.Predictor and the tests use; experiment models are not published.
 """
 
@@ -18,13 +18,13 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TAG = "models-v1"
-NAME = "poker-player-models-v1.tar.gz"
+TAG = "models-v2"
+NAME = "poker-player-models-v2.tar.gz"
 URL = f"https://github.com/AndrewLomer/Poker-Player/releases/download/{TAG}/{NAME}"
-SHA256 = "954fbbaab722adf83a8fe78e8a5a0e4381aaf042e5dc9a81730e96249d9bc15f"
+SHA256 = "8629b6c27a4c2157ca96864c8cf6e2c6fedc0d3c38e354b89da08ac7fef8a931"
 NEEDED = ["models/main/model.txt", "models/policy_v4/model.pt", "models/sizing_v2/model.txt",
           "models/sizing_cards_v1/cards.txt", "models/sizing_cards_post_v1/cards.txt",
-          "models/traj_v5_mono/model.pt", "models/population_v1.json"]
+          "models/traj_v7_river/model.pt", "models/population_v1.json"]
 
 
 def main() -> None:

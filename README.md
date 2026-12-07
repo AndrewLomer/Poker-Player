@@ -9,7 +9,7 @@ public cash data is far easier to get.
 ```bash
 conda env create -f environment.yml
 conda activate poker
-python scripts/download_models.py   # trained models (~100 MB) from the models-v1 GitHub release into models/
+python scripts/download_models.py   # trained models (~100 MB) from the models-v2 GitHub release into models/
 pytest
 ```
 
@@ -26,7 +26,7 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 80 tests should pass + 1 expected failure (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 87 tests should pass (API tests skip without models/).
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -295,7 +295,7 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
     UTG 18% (v5_mono 0.7% / 4.9% / 5.2%, v3 0.1% / 3.0% / 1.9%); ABS/PTY AA 0.2-0.8% unopened, 5% vs 3-bet. So the
     order is fixed by the penalty but the premium fold LEVEL is still weakly identified and differs between runs
     (why the fine-tune landed lower is not known).
-  * IN THE API NOW (2026-12-06): `models/traj_v5_mono` for actions on EVERY street (Predictor traj = traj_preflop =
+  * In the API 2026-12-06 to 12-07 (replaced by traj_v7_river): `models/traj_v5_mono` for actions on EVERY street (Predictor traj = traj_preflop =
     models/traj_v5_mono; the two options remain so preflop can point elsewhere). Test vs main -0.39% (= v4; preflop
     -0.23% vs v3's -0.11%), no monotonicity violations, premiums near v3 (worst case PS: AA fold UTG 0.7%, vs 3-bet
     4.9%, AKo UTG 5.2%). Postflop spot checks = v4 within 1-3 pts. v3/v4/v6 kept on disk, unused.
@@ -317,6 +317,18 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
   players): premiums rarely fold preflop (AA < 2% unopened, < 10% vs a 3-bet), 72o folds > 80%, zero preflop
   monotonicity violations, flop defence and river value-bet/fold behaviour follow hand strength, no folding when
   checking is free. Bounds leave room around traj_v5_mono (measured values in comments); traj_v4 fails 13 of them.
-  KNOWN WEAKNESS (strict xfail `test_river_nuts_never_fold`): facing a 2/3-pot river bet on K8427, the nut straight
-  folds 6-15% and a set 6-10% (PS/IPN worst). Remove the xfail once a model fixes it.
+  Found a weakness (fixed by traj_v7_river, below): facing a 2/3-pot river bet on K8427, the nut straight folded
+  6-15% and a set 6-10%.
+- River fold monotonicity (2026-12-07): with v5_mono strong river hands sat on a fold floor out of order with pairs
+  (river vs bet, ABS / PS: best pair 7% / 7%, two pair 12-18% / 11-15%, set 6-8% / 10-14%, nut straight 6% / 13%):
+  rare strong hands' fold rates are weakly identified (folded cards are never shown), as preflop premiums were.
+  On the river the made-hand category is an exact showdown order, so `trajnet.river_mono_penalty` (`train_traj.py
+  --river-mono W`) penalises log P(fold) of a combo above the lowest log P(fold) in any LOWER category, on river rows
+  facing a bet (flop/turn excluded: draws). Fine-tune of v5_mono with --mono 1 --river-mono 1 (12M traj, 1 epoch,
+  lr 2e-4, 39 min) -> `models/traj_v7_river`: river vs bet ABS / PS two pair 3% / 5%, set 1% / 2%, nut straight
+  0.4% / 0.9% (IPN, never trained on: 3% / 5%); the turn improved too (two pair 2-3%, was 11-16% on PS). Test loss
+  unchanged (all -0.39% vs main, river 0.6468 vs 0.6465; val -0.41% vs -0.40%; hand reading 1.376 vs 1.378;
+  logs/diag_v7_river.log). IN THE API on every street (2026-12-07); spot test `test_strong_river_hands_rarely_fold`
+  (nuts < 5%, set < 8%, nuts <= set <= top pair) fails v5_mono on all 6 sites. Models release: models-v2
+  (dist/poker-player-models-v2.tar.gz, traj_v7_river instead of traj_v5_mono; scripts/download_models.py).
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

@@ -7,7 +7,7 @@ from poker_player.models import ipf
 
 ROOT = Path(__file__).resolve().parents[1]
 NEEDED = ["models/main/model.txt", "models/policy_v4/model.pt", "models/sizing_v2/model.txt",
-          "models/sizing_cards_v1/cards.txt", "models/sizing_cards_post_v1/cards.txt", "models/traj_v5_mono/model.pt",
+          "models/sizing_cards_v1/cards.txt", "models/sizing_cards_post_v1/cards.txt", "models/traj_v7_river/model.pt",
           "models/population_v1.json"]
 have_models = all((ROOT / p).exists() for p in NEEDED)
 
@@ -45,7 +45,7 @@ def test_preflop_decision_is_consistent(predictor):
     assert all(d.legal["min_raise_to"] <= z["raise_to"] <= d.legal["max_raise_to"] for z in d.sizes)
     assert d == predictor.predict(state(actions=["p3 f", "p4 f", "p5 cbr 3"]), mode="argmax")
     aa = predictor.predict(state(actions=["p3 f", "p4 f", "p5 cbr 3"], hero_cards="AhAd"), mode="argmax")
-    assert aa.used_cards and aa.action_probs["fold"] < 0.01 and "traj_v5_mono" in aa.models["action"]
+    assert aa.used_cards and aa.action_probs["fold"] < 0.01 and "traj_v7_river" in aa.models["action"]
 
 
 @pytest.mark.skipif(not have_models, reason="trained models not present")
@@ -97,7 +97,7 @@ def test_postflop_cards_change_sizes_and_actions(predictor):
     base, _ = mean_frac(None)
     assert nuts.used_cards and "sizing_cards_post_v1" in nuts.models["size"]
     assert not base.used_cards and f_nuts > f_weak
-    assert "traj_v5_mono" in nuts.models["action"] and base.models["action"] == "models/main"
+    assert "traj_v7_river" in nuts.models["action"] and base.models["action"] == "models/main"
     air, _ = mean_frac("QhJc")
     assert nuts.action_probs["bet"] > base.action_probs["bet"] > air.action_probs["bet"]   # value bets, few bluffs
 

@@ -11,6 +11,12 @@ Preflop monotonicity (--mono in train_traj.py): the data barely identify how oft
 reading only sees showdown hands, which never folded), and unconstrained training on all data let AA fold 2-10%
 unopened and more than QQ (traj_v4). `mono_penalty` penalises log P(fold) of a hand exceeding that of a hand it
 dominates, over a partial order of the 169 classes (`dominance_edges`).
+River monotonicity (--river-mono): on the river there are no draws, so the made-hand category (high card < pair < two
+pair < trips < straight < flush < full house < quads < straight flush) is an exact showdown order. traj_v5_mono let
+strong river hands fold more than the best pair (two pair 12-18% vs top pair 7%; on PS the nut straight 13%).
+`river_mono_penalty` penalises log P(fold) of a combo exceeding the lowest log P(fold) of any combo in a LOWER
+category, on river decisions facing a bet. Flop/turn are left alone: draws (high card) can rightly fold less than
+weak pairs.
 """
 
 from __future__ import annotations
@@ -97,6 +103,19 @@ def mono_penalty(lp_pre: torch.Tensor, edges) -> torch.Tensor:
     return F.relu(f[:, st] - f[:, wk]).sum(1)
 
 
+def river_mono_penalty(lp: torch.Tensor, cat: torch.Tensor, ok: torch.Tensor) -> torch.Tensor:
+    """lp (n, 1326, 3) log pi, cat (n, 1326) made-hand category 0-8, ok (n, 1326) combo possible -> (n,) summed
+    violations max(0, log P(fold | c) - min over combos c' in a lower category of log P(fold | c'))."""
+    big = 1e4
+    f = lp[..., 0].float()
+    fm = torch.where(ok, f, torch.full_like(f, big))
+    m = torch.full((len(f), 9), big, device=f.device, dtype=f.dtype).scatter_reduce(1, cat, fm, "amin")
+    lower = torch.cat([torch.full_like(m[:, :1], big), torch.cummin(m, 1).values[:, :-1]], 1)   # min over cats < k
+    thr = lower.gather(1, cat)
+    viol = torch.where(ok & (thr < big / 2), F.relu(f - thr), torch.zeros_like(f))
+    return viol.sum(1)
+
+
 class TrajNet(nn.Module):
     def __init__(self, n_num: int, cat_sizes: list[int], hidden: int = 512, layers: int = 3, width: int = 128,
                  card_hidden: int = 128, emb: int = 8, class_emb: int = 16):
@@ -137,16 +156,18 @@ class TrajNet(nn.Module):
         cls = torch.arange(N_CLASSES, device=dev)
         return self.encode_cards(card_numeric(None, (N_CLASSES,), dev), cls)          # (169, W)
 
-    def postflop_card_enc(self, boards: torch.Tensor):
-        """boards (U, 5) card ids -> (U, 1326, W) combo encodings."""
-        H, _ = combo_features(boards)
+    def postflop_card_enc(self, boards: torch.Tensor, with_feats: bool = False):
+        """boards (U, 5) card ids -> (U, 1326, W) combo encodings (and the (U, 1326, 14) features and ok mask)."""
+        H, ok = combo_features(boards)
         cls = combo_classes(boards.device)
-        return self.encode_cards(card_numeric(H), cls[None].expand(len(boards), -1))
+        g = self.encode_cards(card_numeric(H), cls[None].expand(len(boards), -1))
+        return (g, H, ok) if with_feats else g
 
     def decision_logp(self, num, cat, facing, pre, boards, off=None):
         """log pi for every combo: (N, 1326, 3). pre (N,) bool; boards (N, 5) (ignored preflop). The preflop rows'
-        per-class (n_pre, 169, 3) log pi are kept in self.last_pre_lp (for mono_penalty)."""
-        self.last_pre_lp = None
+        per-class (n_pre, 169, 3) log pi are kept in self.last_pre_lp (for mono_penalty), and for river rows facing a
+        bet (log pi, made-hand category, ok mask) in self.last_river (for river_mono_penalty)."""
+        self.last_pre_lp = self.last_river = None
         dev = num.device
         a, base = self.encode_x(num, cat)
         out = torch.empty(len(num), N_COMBOS, 3, device=dev)
@@ -160,6 +181,10 @@ class TrajNet(nn.Module):
         iq = torch.nonzero(~pre).squeeze(1)
         if len(iq):
             ub, inv = torch.unique(boards[iq], dim=0, return_inverse=True)
-            g = self.postflop_card_enc(ub)
-            out[iq] = self.logp(a[iq], base[iq], g[inv], facing[iq], None if off is None else off[iq])
+            g, H, ok = self.postflop_card_enc(ub, with_feats=True)
+            lq = self.logp(a[iq], base[iq], g[inv], facing[iq], None if off is None else off[iq])
+            out[iq] = lq
+            ir = torch.nonzero((ub[inv, 4] >= 0) & facing[iq]).squeeze(1)
+            if len(ir):
+                self.last_river = (lq[ir], H[inv[ir], :, 0].long(), ok[inv[ir]])
         return out

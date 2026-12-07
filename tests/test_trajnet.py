@@ -23,3 +23,19 @@ def test_mono_penalty():
     lp[1, NAME_TO_CLASS["AA"], 0] = lp[1, NAME_TO_CLASS["KK"], 0] + 0.5     # AA folds more than KK (and AKs)
     pen = mono_penalty(lp, edges)
     assert pen[0] == 0 and torch.isclose(pen[1], torch.tensor(1.0))
+
+
+def test_river_mono_penalty():
+    from poker_player.trajnet import river_mono_penalty
+
+    cat = torch.tensor([[0, 1, 1, 2, 4]])
+    ok = torch.tensor([[True, True, True, True, True]])
+    f = torch.log(torch.tensor([[0.9, 0.3, 0.1, 0.05, 0.02]]))          # monotone: no penalty
+    lp = torch.stack([f, f, f], -1)
+    assert torch.allclose(river_mono_penalty(lp, cat, ok), torch.zeros(1))
+    f2 = torch.log(torch.tensor([[0.9, 0.3, 0.1, 0.2, 0.02]]))         # two pair folds 0.2 > best pair 0.1
+    lp2 = torch.stack([f2, f2, f2], -1)
+    assert torch.isclose(river_mono_penalty(lp2, cat, ok), torch.log(torch.tensor([2.0])), atol=1e-5).all()
+    ok2 = ok.clone()
+    ok2[0, 2] = False                                                   # impossible combos are ignored
+    assert torch.allclose(river_mono_penalty(lp2, cat, ok2), torch.zeros(1))
