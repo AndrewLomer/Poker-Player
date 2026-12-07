@@ -21,6 +21,8 @@ weak pairs.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -188,3 +190,44 @@ class TrajNet(nn.Module):
             if len(ir):
                 self.last_river = (lq[ir], H[inv[ir], :, 0].long(), ok[inv[ir]])
         return out
+
+
+N_SITES, N_COND = 6, 3          # build_traj_data.SITES; cond 0 all-in before river, 1 river last aggressor, 2 river called
+
+
+class ShowModel(nn.Module):
+    """P(a showdown LOSER's cards are shown | site, situation, how their hand compares with the winner's).
+
+    logit = alpha[site, cond] + beta[site, cond] * (winner category - loser category) / 8
+            + gamma[site, cond] * 1[same category]
+    On ABS/ONG/PTY every loser is shown, so alpha there just grows; on PS/FTP it carries the card-dependent mucking
+    found in the data (beaten river callers muck, close losers show)."""
+
+    def __init__(self):
+        super().__init__()
+        self.alpha = nn.Parameter(torch.zeros(N_SITES, N_COND))
+        self.beta = nn.Parameter(torch.zeros(N_SITES, N_COND))
+        self.gamma = nn.Parameter(torch.zeros(N_SITES, N_COND))
+
+    def forward(self, site, cond, gap, same):
+        """site, cond (n,) long; gap (n, K) float category gap >= 0; same (n, K) bool -> (n, K) logits."""
+        a, b, g = (p[site, cond][:, None] for p in (self.alpha, self.beta, self.gamma))
+        return a + b * gap / 8 + g * same.float()
+
+
+def showdown_logterm(fboard, beat, shown, site, cond, show: ShowModel):
+    """Extra log-likelihood per combo for trajectories that LOST at showdown (n of them).
+
+    fboard (n, 5) final boards, beat (n,) best winner's combo, shown (n,) bool loser's cards shown.
+    Returns (n, 1326): -inf where the combo cannot be the loser's (collides with the board or does not lose to the
+    winner's hand), else log s(c) if shown, log(1 - s(c)) if hidden. Added to sum_t log pi + log prior before the
+    shown-combo gather / hidden logsumexp."""
+    from poker_player.combos import hand_ranks
+
+    R, ok = hand_ranks(fboard)
+    thr = R.gather(1, beat[:, None])
+    lose = ok & (R < thr)
+    cat_c, cat_w = R // 13 ** 5, thr // 13 ** 5
+    logit = show(site, cond, (cat_w - cat_c).float(), cat_w == cat_c)
+    term = torch.where(shown[:, None], F.logsigmoid(logit), F.logsigmoid(-logit))
+    return torch.where(lose, term, torch.full_like(term, -math.inf))

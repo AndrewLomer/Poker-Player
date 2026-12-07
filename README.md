@@ -26,7 +26,7 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 89 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 90 tests should pass (API tests skip without models/).
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -351,4 +351,15 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
   tie-break ranks; equal = split) + ok mask, complete boards only. Every pair order matches pokerkit's StandardHighHand
   on 70 boards x 35 combos incl. wheel, straight flushes, quads, two trips, three pairs (tests/test_combos.py).
   1,024 boards in 0.18 s on GPU, ~1 GB peak.
+  Step 2 DONE (2026-12-07): `build_traj_data.py` now also writes per trajectory sd.i8 (0 no showdown, 1 won, 2 lost,
+  3 lost with no winner cards known), beat.i16 (best winner's combo), cond.i8 (0 all-in before river, 1 river last
+  aggressor, 2 river called), fboard.i8 (final board) and site.i8, from the raw .phhs (TOML; table key = hand idx + 1;
+  winnings). Smoke build PS/ABS/FTP 60 files (24 s): winners shown 100% everywhere, PS losers 46.2%; all 4,616 shown
+  losers rank below the recorded winner. `trajnet.ShowModel` (alpha/beta/gamma per site x cond: logit = alpha +
+  beta * category gap / 8 + gamma * same category) + `trajnet.showdown_logterm` (-inf for combos that collide with the
+  final board or do not lose to the winner; log s / log(1 - s) otherwise); `train_traj.py --showdown [--show-lr 1e-2]`
+  adds it for lost trajectories; alpha starts at the observed show share (with zeros and the network's lr it did not
+  move in 700 steps). show.pt saved next to model.pt; learned rates in the report. Smoke fine-tune of v7_river (2 min):
+  ABS and FTP all-in/last-aggressor losers ~100%; FTP river callers 22% (same category) .. 16% (3 below); PS all-in
+  50-52% flat; PS river last aggressor 64-66%; PS river callers 41% / 29% / 23%: matches the winner-strength test.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

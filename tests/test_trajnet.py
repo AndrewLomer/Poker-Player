@@ -39,3 +39,31 @@ def test_river_mono_penalty():
     ok2 = ok.clone()
     ok2[0, 2] = False                                                   # impossible combos are ignored
     assert torch.allclose(river_mono_penalty(lp2, cat, ok2), torch.zeros(1))
+
+
+def test_showdown_logterm():
+    import math
+
+    from poker_player.combos import boards_tensor, combo_index, hand_ranks
+    from poker_player.trajnet import ShowModel, showdown_logterm
+
+    board = boards_tensor(["Kh8d4c2s7h"])
+    beat = torch.tensor([combo_index("AsKd")])                            # winner: top pair, ace kicker
+    show = ShowModel()
+    with torch.no_grad():
+        show.alpha[4, 2] = 1.0                                            # PS, river called
+        show.beta[4, 2] = -8.0                                            # beaten by a category: shown less
+    site, cond = torch.tensor([4]), torch.tensor([2])
+    hid = showdown_logterm(board, beat, torch.tensor([False]), site, cond, show)[0]
+    shw = showdown_logterm(board, beat, torch.tensor([True]), site, cond, show)[0]
+    R, ok = hand_ranks(board)
+    lose = ok[0] & (R[0] < R[0, combo_index("AsKd")])
+    assert torch.isinf(hid[~lose]).all() and torch.isfinite(hid[lose]).all()       # only losing combos possible
+    for h in ["6s5s", "8h8s", "KcKs"]:                                    # straight and sets beat AK: not a loser
+        assert math.isinf(float(hid[combo_index(h)]))
+    assert math.isinf(float(hid[combo_index("AcKc")]))                    # a tie is not a loss
+    # KQ (same category, close): s = sigmoid(1); 93 (high card, 1 category below): s = sigmoid(1 - 1)
+    kq, k3 = combo_index("KcQd"), combo_index("9c3d")
+    assert math.isclose(float(shw[kq]), math.log(1 / (1 + math.exp(-1))), rel_tol=1e-5)
+    assert math.isclose(float(shw[k3]), math.log(0.5), rel_tol=1e-5)
+    assert math.isclose(float(hid[k3]), math.log(0.5), rel_tol=1e-5)

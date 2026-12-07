@@ -8,6 +8,10 @@ other players' showdown cards. Valid because on the training sites cards are sho
 (missing at random given the public sequence; see build_traj_data.py).
 --mono W adds W * (summed preflop fold-monotonicity violations per trajectory, trajnet.mono_penalty) to the loss;
 --river-mono W adds W * (summed river fold-monotonicity violations per trajectory, trajnet.river_mono_penalty);
+--showdown uses the showdown outcomes (build_traj_data.py sd/beat/cond/fboard/site): a player who LOST at showdown
+has a combo that loses to the best winner's shown hand, and whether a loser's cards are shown is modelled by
+trajnet.ShowModel (hidden: sum_c prior pi 1[c loses] (1 - s(c)); shown: prior pi s(c*)). Needed for PS/FTP/IPN, where
+losers' cards are often hidden and winners' never; harmless on ABS/ONG/PTY (every loser shown, s -> 1).
 --init PATH starts from a trained model.pt (fine-tuning).
 
 Evaluation (val/test, reports/traj/<out>.md):
@@ -36,8 +40,8 @@ sys.path.insert(0, str(ROOT))
 from poker_player.cards import CLASS_NAMES, NAME_TO_CLASS  # noqa: E402
 from poker_player.combos import N_COMBOS  # noqa: E402
 from poker_player.nets import Prep  # noqa: E402
-from poker_player.trajnet import (TrajNet, combo_bits, combo_classes, dominance_edges, mono_penalty,  # noqa: E402
-                                  river_mono_penalty)
+from poker_player.trajnet import (ShowModel, TrajNet, combo_bits, combo_classes, dominance_edges,  # noqa: E402
+                                  mono_penalty, river_mono_penalty, showdown_logterm)
 
 
 class Split:
@@ -77,6 +81,13 @@ class Split:
         self.board = np.fromfile(root / f"{split}.board.i8", np.int8).reshape(n, 5)[idx].astype(np.int64)
         self.combo = np.fromfile(root / f"{split}.combo.i16", np.int16)[pick].astype(np.int64)
         self.dead = np.fromfile(root / f"{split}.dead.i64", np.int64)[pick]
+        self.sd = None                                       # showdown outcomes (older builds do not have them)
+        if (root / f"{split}.sd.i8").exists():
+            self.sd = np.fromfile(root / f"{split}.sd.i8", np.int8)[pick].astype(np.int64)
+            self.beat = np.fromfile(root / f"{split}.beat.i16", np.int16)[pick].astype(np.int64)
+            self.cond = np.fromfile(root / f"{split}.cond.i8", np.int8)[pick].astype(np.int64)
+            self.site = np.fromfile(root / f"{split}.site.i8", np.int8)[pick].astype(np.int64)
+            self.fboard = np.fromfile(root / f"{split}.fboard.i8", np.int8).reshape(-1, 5)[pick].astype(np.int64)
         self.len = lens
         self.start = np.r_[0, np.cumsum(lens)]
         self.T = len(pick)
@@ -90,7 +101,10 @@ class Split:
                     facing=t(self.facing[idx]), pre=t(self.pre[idx]), board=t(self.board[idx]), y=t(self.y[idx]),
                     seg=t(seg), last=t(np.cumsum(lens) - 1), first=t(np.cumsum(lens) - lens),
                     combo=t(self.combo[tids]), dead=t(self.dead[tids]), idx=idx,
-                    off=None if self.off is None else t(self.off[idx]).float())
+                    off=None if self.off is None else t(self.off[idx]).float(),
+                    **({} if self.sd is None else dict(sd=t(self.sd[tids]), beat=t(self.beat[tids]),
+                                                       cond=t(self.cond[tids]), site=t(self.site[tids]),
+                                                       fboard=t(self.fboard[tids]))))
 
 
 def board_bits(board: torch.Tensor) -> torch.Tensor:
@@ -99,9 +113,10 @@ def board_bits(board: torch.Tensor) -> torch.Tensor:
     return torch.where(board >= 0, one << board.clamp(min=0), torch.zeros_like(board)).sum(1)
 
 
-def traj_loss(model, b, bits, mono=0.0, edges=None, river_mono=0.0):
+def traj_loss(model, b, bits, mono=0.0, edges=None, river_mono=0.0, show=None):
     """Mean negative log likelihood per trajectory (+ mono * preflop monotonicity violations per trajectory, also
-    stored in model.last_mono), and the per-decision log pi (N, 1326, 3)."""
+    stored in model.last_mono), and the per-decision log pi (N, 1326, 3). With a ShowModel `show` and outcome fields
+    in the batch, trajectories lost at showdown get the showdown term (trajnet.showdown_logterm)."""
     lp = model.decision_logp(b["num"], b["cat"], b["facing"], b["pre"], b["board"], b["off"])
     la = lp.gather(2, b["y"][:, None, None].expand(-1, N_COMBOS, 1)).squeeze(2)       # (N, 1326)
     S = torch.zeros(len(b["combo"]), N_COMBOS, device=la.device).index_add_(0, b["seg"], la)
@@ -109,8 +124,13 @@ def traj_loss(model, b, bits, mono=0.0, edges=None, river_mono=0.0):
     valid = (bits[None] & blocked[:, None]) == 0
     logprior = torch.where(valid, -torch.log(valid.sum(1, keepdim=True).float()), torch.full_like(S, -math.inf))
     shown = b["combo"] >= 0
-    ll = torch.where(shown, (S + logprior).gather(1, b["combo"].clamp(min=0)[:, None]).squeeze(1),
-                     torch.logsumexp(S + logprior, 1))
+    full = S + logprior
+    if show is not None and "sd" in b:
+        L = torch.nonzero(b["sd"] == 2).squeeze(1)
+        if len(L):
+            term = showdown_logterm(b["fboard"][L], b["beat"][L], shown[L], b["site"][L], b["cond"][L], show)
+            full = full + torch.zeros_like(full).index_copy(0, L, term)
+    ll = torch.where(shown, full.gather(1, b["combo"].clamp(min=0)[:, None]).squeeze(1), torch.logsumexp(full, 1))
     loss = -ll.mean()
     model.last_mono = 0.0
     if mono and model.last_pre_lp is not None:
@@ -220,6 +240,8 @@ def main() -> None:
     ap.add_argument("--main-offset", action="store_true", help="add the main model's log probs as a fixed offset")
     ap.add_argument("--mono", type=float, default=0.0, help="weight of the preflop fold-monotonicity penalty")
     ap.add_argument("--river-mono", type=float, default=0.0, help="weight of the river fold-monotonicity penalty")
+    ap.add_argument("--showdown", action="store_true", help="use showdown outcomes + the loser show-rate model")
+    ap.add_argument("--show-lr", type=float, default=1e-2, help="learning rate of the show-rate model")
     ap.add_argument("--init", default=None, help="model.pt to start from")
     ap.add_argument("--max-minutes", type=float, default=0, help="stop training after this long (0 = no limit)")
     args = ap.parse_args()
@@ -252,9 +274,27 @@ def main() -> None:
     if args.init:
         model.load_state_dict(torch.load(ROOT / args.init, map_location=dev))
     edges = tuple(e.to(dev) for e in dominance_edges())
-    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-5)
+    show = ShowModel().to(dev) if args.showdown else None
+    if args.showdown and tr.sd is None:
+        sys.exit("--showdown needs data built with showdown outcomes (scripts/build_traj_data.py)")
+    groups = [{"params": list(model.parameters()), "lr": args.lr, "weight_decay": 1e-5}]
+    max_lr = [args.lr]
+    if show is not None:
+        # start each site x situation at the observed share of losers shown (first chunk); its own, higher lr
+        lost = tr.sd == 2
+        with torch.no_grad():
+            for si in range(show.alpha.shape[0]):
+                for ci in range(show.alpha.shape[1]):
+                    m = lost & (tr.site == si) & (tr.cond == ci)
+                    if m.sum() >= 20:
+                        r = float(np.clip((tr.combo[m] >= 0).mean(), 0.002, 0.998))
+                        show.alpha[si, ci] = math.log(r / (1 - r))
+        groups.append({"params": list(show.parameters()), "lr": args.show_lr, "weight_decay": 0.0})
+        max_lr.append(args.show_lr)
+    params = [q for g in groups for q in g["params"]]
+    opt = torch.optim.AdamW(groups)
     steps = args.epochs * sum(math.ceil(len(c) / args.batch) for c in chunks)
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, args.lr, total_steps=steps, pct_start=0.05)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr, total_steps=steps, pct_start=0.05)
     bits = combo_bits(dev)
     rng = np.random.default_rng(args.seed)
 
@@ -266,7 +306,7 @@ def main() -> None:
                 tids = np.arange(i, min(i + 2048, va.T, n))
                 b = va.batch(tids, dev)
                 with torch.autocast("cuda", dtype=torch.bfloat16):
-                    loss, *_ = traj_loss(model, b, bits)
+                    loss, *_ = traj_loss(model, b, bits, show=show)
                 tot += float(loss) * len(tids); cnt += len(tids)
         model.train()
         return tot / cnt
@@ -291,10 +331,10 @@ def main() -> None:
         for i in range(0, tr.T, args.batch):
             b = tr.batch(perm[i:i + args.batch], dev)
             with torch.autocast("cuda", dtype=torch.bfloat16):
-                loss, *_ = traj_loss(model, b, bits, args.mono, edges, args.river_mono)
+                loss, *_ = traj_loss(model, b, bits, args.mono, edges, args.river_mono, show)
             opt.zero_grad(set_to_none=True)
             loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            torch.nn.utils.clip_grad_norm_(params, 1.0)
             opt.step(); sched.step(); step += 1
             run = 0.98 * run + 0.02 * float(loss) if step > 1 else float(loss)
             run_m = 0.98 * run_m + 0.02 * model.last_mono if step > 1 else model.last_mono
@@ -313,6 +353,8 @@ def main() -> None:
     pool.shutdown(wait=False, cancel_futures=True)
     out.mkdir(parents=True, exist_ok=True)
     torch.save(model.state_dict(), out / "model.pt")
+    if show is not None:
+        torch.save(show.state_dict(), out / "show.pt")
     (out / "meta.json").write_text(json.dumps({"columns": cols, "categories": meta["categories"], "n_num": n_num,
                                                "prep": prep.state(), "args": vars(args), "history": hist,
                                                "data_meta": {k: meta[k] for k in ("sites", "files", "rows",
@@ -356,6 +398,22 @@ def main() -> None:
          block(pt.pivot_table(index=["spot", "hand"], values=["fold", "call", "raise"], sort=False)
                .reset_index()[["spot", "hand", "fold", "call", "raise"]]), "",
          "## Training", "", block(pd.DataFrame(hist).tail(10)), ""]
+    if show is not None:
+        from poker_player.trajnet import N_COND, N_SITES
+
+        sites = meta.get("sites_index", [str(i) for i in range(N_SITES)])
+        conds = meta.get("cond", [str(c) for c in range(N_COND)])
+        rows_s = []
+        with torch.no_grad():
+            for si in range(N_SITES):
+                for ci in range(N_COND):
+                    st, ct = torch.tensor([si], device=dev), torch.tensor([ci], device=dev)
+                    gaps = torch.tensor([[0.0, 1.0, 3.0]], device=dev)
+                    same = torch.tensor([[True, False, False]], device=dev)
+                    s_ = torch.sigmoid(show(st, ct, gaps, same))[0].tolist()
+                    rows_s.append({"site": sites[si], "situation": conds[ci], "same category": s_[0],
+                                   "1 category below": s_[1], "3 below": s_[2]})
+        R += ["## Learned loser show rates (trajnet.ShowModel)", "", block(pd.DataFrame(rows_s)), ""]
     (ROOT / "reports" / "traj").mkdir(parents=True, exist_ok=True)
     (ROOT / "reports" / "traj" / f"{out.name}.md").write_text("\n".join(R))
     print("\n".join(R))

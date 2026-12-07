@@ -15,7 +15,18 @@ Writes per split (train/val/test; same player x date splits as build_features.py
     {split}.start.i64   n_traj + 1 offsets into the decision arrays
     {split}.combo.i16   per trajectory: hole-card combo 0-1325 (poker_player.combos), -1 = hidden
     {split}.dead.i64    per trajectory: bitmask of other players' showdown cards (removed from the prior)
+    {split}.sd.i8       per trajectory: 0 no showdown, 1 won at showdown, 2 lost at showdown (winnings, raw .phhs),
+                        3 lost but no winner's cards are known (no outcome constraint possible)
+    {split}.beat.i16    per trajectory: combo of the best winning hand at showdown (-1 none); a loser's combo ranks
+                        below it on the final board (combos.hand_ranks)
+    {split}.cond.i8     per trajectory: showdown situation, 0 all-in before the river, 1 river and the player was the
+                        last aggressor, 2 river and the player called (only meaningful for sd 1/2)
+    {split}.fboard.i8   per trajectory: final board, 5 card ids (-1 where the hand ended before it was dealt)
+    {split}.site.i8     per trajectory: index into SITES
     meta.json
+
+Showdown outcomes matter on PS/FTP/IPN, where losers' cards are often hidden (winners' never): a hidden showdown
+player there is a loser, and train_traj.py constrains their combo to lose to the winner's shown hand.
 """
 
 from __future__ import annotations
@@ -36,6 +47,50 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 SPLITS = ["train", "val", "test"]
+SITES = ["ABS", "FTP", "IPN", "ONG", "PS", "PTY"]
+
+
+def raw_outcomes(hand_ids: np.ndarray) -> dict:
+    """hand_id -> (players, winnings, final board, all-in before the river, last aggressor seat) from the raw .phhs
+    (TOML; table key = hand index + 1)."""
+    import tomllib
+
+    out = {}
+    by_file: dict[str, list[str]] = {}
+    for h in pd_unique(hand_ids):
+        folder_stem, _, idx = h.rpartition("/")
+        by_file.setdefault(folder_stem, []).append(h)
+    for folder_stem, hs in by_file.items():
+        folder, stem = folder_stem.split("/", 1)
+        raws = glob.glob(str(ROOT / "data/raw/handhq" / folder / "*" / (glob.escape(stem) + ".phhs")))
+        if not raws:
+            continue
+        with open(raws[0], "rb") as fh:
+            d = tomllib.load(fh)
+        for h in hs:
+            t = d.get(str(int(h.rpartition("/")[2]) + 1))
+            if t is None:
+                continue
+            acts = t["actions"]
+            board, last_aggr, last_act = "", None, -1
+            for j, a in enumerate(acts):
+                p = a.split()
+                if p[0] == "d":
+                    if p[1] == "db":
+                        board += p[2]
+                elif p[1] != "sm":
+                    last_act = j
+                    if p[1] == "cbr":
+                        last_aggr = int(p[0][1:]) - 1
+            early = any(a.startswith("d db") for a in acts[last_act + 1:])
+            out[h] = (list(t["players"]), [float(w) for w in t["winnings"]], board, early, last_aggr)
+    return out
+
+
+def pd_unique(a):
+    import pandas as pd
+
+    return pd.unique(pd.Series(a))
 
 
 def hand_info(files: list[str]):
@@ -50,7 +105,7 @@ def hand_info(files: list[str]):
     g["sd"] = ~g["folded"] & (alive >= 2)
     known = g["hole"].notna() & ~g["hole"].astype(str).str.contains("?", regex=False)
     g["cards"] = np.where(g["sd"] & known, g["hole"], None)
-    return g[["cards"]]
+    return g[["cards", "sd"]]
 
 
 def bitmask(cards: list[str]) -> int:
@@ -66,8 +121,10 @@ def bitmask(cards: list[str]) -> int:
 def work(files: list[str], cutoff: str, stats_dir: str) -> dict:
     import pandas as pd
 
+    import torch
+
     from build_features import load_features
-    from poker_player.combos import card_ids, combo_index
+    from poker_player.combos import card_ids, combo_index, hand_ranks
 
     X, y, split, extra, cats, n_read = load_features(files, cutoff, stats_dir,
                                                      extra_cols=("hand_id", "player", "board"))
@@ -79,6 +136,9 @@ def work(files: list[str], cutoff: str, stats_dir: str) -> dict:
     # other players' showdown cards per hand
     sd = info["cards"].dropna()
     by_hand = sd.groupby(level=0).apply(list).to_dict()
+    by_hand_players: dict[str, list] = {}
+    for (h, pl), c in sd.items():
+        by_hand_players.setdefault(h, []).append((pl, c))
 
     # group rows into trajectories: stable sort by first appearance of (hand, player)
     codes, uniq = pd.factorize(pd.Series(hand) + "|" + pd.Series(player))
@@ -96,6 +156,51 @@ def work(files: list[str], cutoff: str, stats_dir: str) -> dict:
             B[i, :len(ids)] = ids
     first = np.r_[True, codes[1:] != codes[:-1]]
     starts = np.flatnonzero(first)
+    # showdown outcomes (per trajectory start row): status, best winner combo, situation, final board, site
+    sd_hands = np.unique(hand[starts])
+    raw = raw_outcomes(sd_hands)
+    traj_sd = np.zeros(len(order), np.int8)
+    traj_beat = np.full(len(order), -1, np.int16)
+    traj_cond = np.zeros(len(order), np.int8)
+    traj_fb = np.full((len(order), 5), -1, np.int8)
+    traj_site = np.zeros(len(order), np.int8)
+    sd_flag = info["sd"].reindex(pd.MultiIndex.from_arrays([hand, player[order]])).to_numpy()
+    need_rank = {}
+    for a in starts:
+        h = hand[a]
+        traj_site[a] = SITES.index(h.split("-", 1)[0])
+        r = raw.get(h)
+        if r is None:
+            continue
+        players, win, fboard, early, last_aggr = r
+        ids = card_ids(fboard)
+        traj_fb[a, :len(ids)] = ids
+        if not sd_flag[a]:
+            continue
+        seat = players.index(player[order][a])
+        won = win[seat] > 0
+        traj_cond[a] = 0 if early else (1 if last_aggr == seat else 2)
+        if won:
+            traj_sd[a] = 1
+            continue
+        winners = [c for pl, c in by_hand_players.get(h, []) if win[players.index(pl)] > 0]
+        if len(ids) < 5 or not winners:
+            traj_sd[a] = 3
+            continue
+        traj_sd[a] = 2
+        need_rank[h] = (ids, winners)
+        traj_beat[a] = -2                                         # filled below with the best winner's combo
+    if need_rank:
+        hs = list(need_rank)
+        R, _ = hand_ranks(torch.tensor([need_rank[h][0] for h in hs]))
+        best = {}
+        for i, h in enumerate(hs):
+            ks = [combo_index(c) for c in need_rank[h][1]]
+            best[h] = max(ks, key=lambda k: int(R[i, k]))
+        for a in starts:
+            if traj_beat[a] == -2:
+                traj_beat[a] = best[hand[a]]
+
     out = {"columns": list(X.columns), "categories": cats, "n_read": n_read}
     for k, name in enumerate(SPLITS):
         tr = starts[sp[starts] == k]
@@ -106,7 +211,8 @@ def work(files: list[str], cutoff: str, stats_dir: str) -> dict:
         dead = np.array([bitmask([c for c in by_hand.get(hand[a], []) if c != cards[a]]) for a in tr],
                         dtype=np.uint64).view(np.int64)
         out[name] = {"X": np.ascontiguousarray(arr[idx]), "y": yy[idx], "board": B[idx], "len": lens.astype(np.int64),
-                     "combo": combo, "dead": dead}
+                     "combo": combo, "dead": dead, "sd": traj_sd[tr], "beat": traj_beat[tr], "cond": traj_cond[tr],
+                     "fboard": traj_fb[tr], "site": traj_site[tr]}
     return out
 
 
@@ -115,7 +221,8 @@ def main() -> None:
     ap.add_argument("--input", default="data/processed/decisions_v2")
     ap.add_argument("--output", default="data/processed/traj_v1")
     ap.add_argument("--stats", default="data/processed/player_stats_v1")
-    ap.add_argument("--sites", nargs="+", default=["ABS", "ONG", "PTY"])
+    ap.add_argument("--sites", nargs="+", default=["ABS", "ONG", "PTY"],
+                    help="PS / FTP / IPN can be added now that showdown outcomes are recorded")
     ap.add_argument("--cutoff", default="2009-07-18")
     ap.add_argument("--chunk-files", type=int, default=20)
     ap.add_argument("--workers", type=int, default=4)
@@ -130,7 +237,8 @@ def main() -> None:
     out = Path(args.output)
     out.mkdir(parents=True, exist_ok=True)
     dec_kinds = {"X": "X.f32", "y": "y.i8", "board": "board.i8"}
-    traj_kinds = {"combo": "combo.i16", "dead": "dead.i64"}
+    traj_kinds = {"combo": "combo.i16", "dead": "dead.i64", "sd": "sd.i8", "beat": "beat.i16", "cond": "cond.i8",
+                  "fboard": "fboard.i8", "site": "site.i8"}
     handles = {s: {k: open(out / f"{s}.{e}", "wb") for k, e in {**dec_kinds, **traj_kinds}.items()} for s in SPLITS}
     lens = {s: [] for s in SPLITS}
     columns = categories = None
@@ -160,7 +268,9 @@ def main() -> None:
     (out / "meta.json").write_text(json.dumps({
         "columns": columns, "categories": categories, "rows": rows, "trajectories": trajs, "cutoff": args.cutoff,
         "seed": args.seed, "files": len(files), "sites": args.sites, "stats": args.stats,
-        "y": ["fold", "check/call", "bet/raise"]}, indent=2))
+        "y": ["fold", "check/call", "bet/raise"], "sites_index": SITES,
+        "sd": ["no showdown", "won", "lost", "lost, no winner cards known"],
+        "cond": ["all-in before river", "river, last aggressor", "river, called"]}, indent=2))
     print("Done.", rows, trajs)
 
 
