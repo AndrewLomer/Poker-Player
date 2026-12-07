@@ -129,6 +129,13 @@ def traj_loss(model, b, bits, mono=0.0, edges=None, river_mono=0.0, show=None):
         L = torch.nonzero(b["sd"] == 2).squeeze(1)
         if len(L):
             term = showdown_logterm(b["fboard"][L], b["beat"][L], shown[L], b["site"][L], b["cond"][L], show)
+            # drop the term where the record is inconsistent (a shown "loser" whose cards do not lose to the
+            # winner's, e.g. odd split / side pots on PTY; or no combo the hidden loser could hold): log 0 -> NaN
+            tot = full.index_select(0, L) + term
+            fin = torch.where(shown[L], tot.gather(1, b["combo"][L].clamp(min=0)[:, None]).squeeze(1),
+                              tot.max(1).values).isfinite()
+            model.last_sd_dropped = int((~fin).sum())
+            term = torch.where(fin[:, None], term, torch.zeros_like(term))
             full = full + torch.zeros_like(full).index_copy(0, L, term)
     ll = torch.where(shown, full.gather(1, b["combo"].clamp(min=0)[:, None]).squeeze(1), torch.logsumexp(full, 1))
     loss = -ll.mean()
@@ -243,6 +250,7 @@ def main() -> None:
     ap.add_argument("--showdown", action="store_true", help="use showdown outcomes + the loser show-rate model")
     ap.add_argument("--show-lr", type=float, default=1e-2, help="learning rate of the show-rate model")
     ap.add_argument("--init", default=None, help="model.pt to start from")
+    ap.add_argument("--sites", nargs="+", default=None, help="train only on these sites (e.g. ABS ONG PTY)")
     ap.add_argument("--max-minutes", type=float, default=0, help="stop training after this long (0 = no limit)")
     args = ap.parse_args()
     torch.manual_seed(args.seed)
@@ -258,11 +266,18 @@ def main() -> None:
     # the next chunk is loaded in a background thread while the current one trains
     T_all = len(np.fromfile(root / "train.start.i64", np.int64)) - 1
     rng0 = np.random.default_rng(args.seed)
-    pick = (np.sort(rng0.choice(T_all, args.max_traj, replace=False)) if args.max_traj and args.max_traj < T_all
-            else np.arange(T_all))
+    pool = np.arange(T_all)
+    if args.sites:                                  # train on these sites only (data must have site.i8)
+        site = np.fromfile(root / "train.site.i8", np.int8)
+        pool = pool[np.isin(site, [meta["sites_index"].index(x) for x in args.sites])]
+    pick = (np.sort(rng0.choice(pool, args.max_traj, replace=False)) if args.max_traj and args.max_traj < len(pool)
+            else pool)
     csize = args.chunk_traj or len(pick)
     chunks = [pick[i:i + csize] for i in range(0, len(pick), csize)]
-    tr = Split(root, "train", meta, None, 0, args.seed, main=main_b, pick=chunks[0])
+    init_prep = None                                # a fine-tune keeps the starting model's feature scaling
+    if args.init and (ROOT / args.init).parent.joinpath("meta.json").exists():
+        init_prep = Prep.from_state(json.loads((ROOT / args.init).parent.joinpath("meta.json").read_text())["prep"])
+    tr = Split(root, "train", meta, init_prep, 0, args.seed, main=main_b, pick=chunks[0])
     prep = tr.prep
     va = Split(root, "val", meta, prep, args.val_traj, args.seed, keep_raw=True, main=main_b)
     n_train = len(pick)

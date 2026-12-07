@@ -67,3 +67,35 @@ def test_showdown_logterm():
     assert math.isclose(float(shw[kq]), math.log(1 / (1 + math.exp(-1))), rel_tol=1e-5)
     assert math.isclose(float(shw[k3]), math.log(0.5), rel_tol=1e-5)
     assert math.isclose(float(hid[k3]), math.log(0.5), rel_tol=1e-5)
+
+
+def test_showdown_term_skips_inconsistent_losers():
+    """A shown 'loser' whose cards beat the recorded winner (bad record) must not make the loss infinite."""
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    from train_traj import traj_loss
+
+    from poker_player.combos import boards_tensor, combo_index
+    from poker_player.trajnet import ShowModel, combo_bits
+
+    class Flat(torch.nn.Module):                      # uniform policy: every action log(1/3) for every combo
+        last_pre_lp = None
+        last_river = None
+
+        def decision_logp(self, num, cat, facing, pre, board, off):
+            return torch.full((len(num), 1326, 3), -math.log(3.0))
+
+    import math
+
+    board = boards_tensor(["Kh8d4c2s7h"])
+    b = dict(num=torch.zeros(2, 1), cat=torch.zeros(2, 1, dtype=torch.long), facing=torch.ones(2, dtype=torch.bool),
+             pre=torch.zeros(2, dtype=torch.bool), board=board.repeat(2, 1), y=torch.ones(2, dtype=torch.long),
+             seg=torch.tensor([0, 1]), last=torch.tensor([0, 1]), first=torch.tensor([0, 1]),
+             combo=torch.tensor([combo_index("6s5s"), -1]), dead=torch.tensor([0, 0]), off=None,
+             sd=torch.tensor([2, 2]), beat=torch.tensor([combo_index("AsKd")] * 2), cond=torch.tensor([2, 2]),
+             site=torch.tensor([4, 4]), fboard=board.repeat(2, 1))
+    m = Flat()
+    loss, *_ = traj_loss(m, b, combo_bits("cpu"), show=ShowModel())
+    assert torch.isfinite(loss) and m.last_sd_dropped == 1             # the straight "lost" to AK: term dropped

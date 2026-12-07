@@ -26,7 +26,7 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 90 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 91 tests should pass (API tests skip without models/).
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -398,4 +398,28 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
     river calls +0.028, checks -0.010..-0.015 (over-confident). Its bias toward reading showdown lines as strong is
     what makes it look good on winners. Conclusion: the showdown model is unbiased and keeps the information that is
     left; hidden losers are worth less than shown ones, but naive training would add systematic river errors.
+  Step 4 DONE (2026-12-07/08). Visibility check (150 files per site): winners shown 100% on FTP/IPN/PS/ONG, PTY 99%;
+  IPN losers: all-in before river 100%, river last aggressor 40%, river callers 1.5% (almost all muck). All 6 sites in.
+  `data/processed/traj_all` (build_traj_data.py --sites ABS FTP IPN ONG PS PTY, 36,210 files, 60 GB, 5.3 h: the raw
+  .phhs outcome parse is slow): train 131.1M trajectories (PS 40.9M, PTY 26.5M, IPN 25.7M, FTP 17.2M, ONG 16.0M, ABS
+  4.8M), val 2.7M, test 2.6M; 3,820 lost with no winner cards known.
+  FOUND: traj_v7_river (in the API) never saw FTP/IPN/PS, so their site embeddings are still RANDOM INIT: on traj_all
+  test its predictive action loss is WORSE than main there (FTP +10.4%, PS +9.0%, IPN +4.0%; preflop FTP +14.9%, PS
+  +13.2%). The API uses it on every site with hero cards. Spot tests did not catch it (they test orderings/extremes).
+  Fixes in train_traj.py: (1) a fine-tune (--init) now reuses the starting model's Prep (it refitted on the new data:
+  127 vs 125 inputs here; earlier fine-tunes only worked because the data were the same); (2) the showdown term is
+  dropped for inconsistent records (a shown "loser" whose cards beat the recorded winner, e.g. PTY split/side pots;
+  log 0 made the loss NaN at step 500); (3) --sites to train on a subset. tests/test_trajnet.py covers (2).
+  Fine-tunes of v7_river, 24M trajectories x 1 epoch, --showdown --mono 1 --river-mono 1, lr 2e-4, chunks of 6M:
+  `models/traj_v8_all` (all sites, 60 min) and control `models/traj_v8_clean` (ABS/ONG/PTY only, 67 min).
+  `scripts/eval_traj_sites.py` (reports/traj/sites_v8.md, test, up to 150K trajectories per site), change vs main:
+  all sites pooled v7 +4.04%, v8_clean +4.35%, v8_all -0.373%. v8_all beats main on EVERY site and street (all: ABS
+  -0.43, FTP -0.36, IPN -0.28, ONG -0.46, PS -0.36, PTY -0.37; river -0.92 .. -1.56). On the clean sites v8_all =
+  v8_clean (within 0.02 pts, both a bit better than v7), so the other sites' data cost nothing there. Hand reading on
+  shown hands PS 1.10 -> 1.26, IPN 1.20 -> 1.43, FTP 1.34 -> 1.42 (selected samples: model comparison only).
+  Learned show rates (400K-trajectory check): FTP river callers 20%, IPN river callers 0.5-1%, IPN last aggressor
+  37-40%, PS all-in 53-54%, PS river callers 39% / 31% / 27%, clean sites ~99-100%.
+  Spot tests: v8_all passes all 36 and is more even across sites (AA fold vs 3-bet: v7 IPN 5.7%, PS 4.7% -> v8_all
+  0.7%, 1.6%; AKo UTG fold IPN 8.9% -> 1.7%; river vs bet nut straight 0.7% / set 1.5-1.8% everywhere, v7 0.4-2.6% /
+  1.1-5.3%). NOT YET in the API (needs a models-v3 release).
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).
