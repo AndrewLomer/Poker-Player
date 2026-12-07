@@ -65,7 +65,7 @@ def main():
     cols = dmeta["columns"]
     lines = [f"# Synthetic showdown-hiding check ({a.split}, {a.data})", "",
              "Hiding rule on the training data of B and C (build_traj_data.SYN_RULE): " + json.dumps(SYN_RULE), ""]
-    res = {}
+    res, gains = {}, {}
     for spec in a.models:
         name, path = spec.split("=", 1)
         meta = json.loads((ROOT / path / "meta.json").read_text())
@@ -103,6 +103,7 @@ def main():
         r["  losers"] = np.nanmean(cc[dec_sd == 2])
         r["  losers, river"] = np.nanmean(cc[(dec_sd == 2) & (street == 3)])
         res[name] = r
+        gains[name] = (gain, sd.copy(), cond.copy())
         print(name, {k: round(float(v), 4) for k, v in r.items()}, flush=True)
         sp = ROOT / path / "show.pt"
         if sp.exists():
@@ -123,7 +124,21 @@ def main():
     tab = ["| metric | " + " | ".join(names) + " |", "|---|" + "---|" * len(names)]
     for k in keys:
         tab.append(f"| {k} | " + " | ".join(f"{res[n][k]:.4f}" for n in names) + " |")
-    lines = lines[:4] + ["## Scores (higher hand reading = better; lower losses = better)", ""] + tab + [""] + lines[4:]
+    # paired differences vs the first model (same trajectories): mean +- 1.96 SE
+    ref = names[0]
+    g0, sd0, c0 = gains[ref]
+    groups = {"all shown": ~np.isnan(g0), "winners": sd0 == 1, "losers": sd0 == 2,
+              "losers, river called": (sd0 == 2) & (c0 == 2)}
+    dif = [f"| hand reading minus {ref} | " + " | ".join(names[1:]) + " |", "|---|" + "---|" * (len(names) - 1)]
+    for gname, m in groups.items():
+        cells = []
+        for n in names[1:]:
+            d = (gains[n][0] - g0)[m & ~np.isnan(g0)]
+            cells.append(f"{d.mean():+.4f} +- {1.96 * d.std(ddof=1) / np.sqrt(len(d)):.4f}")
+        dif.append(f"| {gname} | " + " | ".join(cells) + " |")
+    lines = (lines[:4] + ["## Scores (higher hand reading = better; lower losses = better)", ""] + tab + [""]
+             + ["## Paired differences in hand reading (same trajectories; +- 1.96 standard errors)", ""] + dif + [""]
+             + lines[4:])
     out = ROOT / a.out
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(lines))

@@ -377,6 +377,13 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
     action loss of losers val 0.530 / 0.539 / 0.532, test 0.504 / 0.513 / 0.507; on river decisions C = A.
   * BUT winners are read worse by C than by A and B on both splits (val 1.319 / 1.325 / 1.303, test 1.414 / 1.421 /
     1.395; card-conditional loss 0.505 / 0.504 / 0.509 val), so over all shown hands C ~ B (val 1.175 / 1.160 /
-    1.161, test 1.267 / 1.253 / 1.250). Predictive action loss vs main: C ~ A, B a little worse (val A -0.230, B -0.211, C -0.235; test A -0.248, B -0.234, C -0.245). One seed each: run-to-run noise
-    not measured, and the winner gap (~0.02 nats) is the size of the loser gain.
+    1.161, test 1.267 / 1.253 / 1.250).
+  * Seed repeat (2026-12-07; models/syn_full_s1 = A2, models/syn_hide_sd_s1 = C2, seed 1, same settings) and paired
+    differences vs A on the same trajectories (+- 1.96 SE; synthetic_check.py): REPLICATED. A2 - A is within noise
+    everywhere (|diff| <= 0.007, all shown +0.002 / +0.001 val / test). C2 - A matches C - A: winners -0.016 / -0.014
+    (C -0.016 / -0.019), losers -0.010 / -0.014 (C -0.012 / -0.013; B -0.037 / -0.035), all shown -0.013 / -0.014
+    (C -0.014 / -0.016; B -0.015 / -0.014). So the showdown model's winner deficit is real (~4 SE), it removes ~2/3 of
+    the loser bias, and over all shown hands it ties the naive model. Card-conditional action loss over all shown
+    hands A 0.5174 / A2 0.5175 / B 0.5213 / C 0.5203 / C2 0.5208 (val). Predictive action loss differs by seed as much
+    as by model (val A -0.230% vs A2 -0.203% vs main), so it cannot rank B and C. Cause of the winner deficit unknown.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).
