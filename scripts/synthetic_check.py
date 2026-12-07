@@ -74,7 +74,8 @@ def main():
         main_b = lgb.Booster(model_file=str(ROOT / args["main"] / "model.txt"))
         D = Split(root, a.split, dmeta, prep, a.n, args["seed"], keep_raw=True,
                   main=main_b if args.get("main_offset") else None)
-        model = TrajNet(meta["n_num"], prep.cat_sizes, args["hidden"], args["layers"], args["width"]).to(dev)
+        model = TrajNet(meta["n_num"], prep.cat_sizes, args["hidden"], args["layers"], args["width"],
+                    sizes=args.get("sizes", False)).to(dev)
         model.load_state_dict(torch.load(ROOT / path / "model.pt", map_location=dev))
         ev = evaluate(model, D, dev, None)
         cc = card_cond_loss(model, D, dev)

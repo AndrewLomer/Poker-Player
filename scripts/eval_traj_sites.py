@@ -53,11 +53,14 @@ def main():
         args = meta["args"]
         prep = Prep.from_state(meta["prep"])
         main_b = lgb.Booster(model_file=str(ROOT / args["main"] / "model.txt"))
-        model = TrajNet(meta["n_num"], prep.cat_sizes, args["hidden"], args["layers"], args["width"]).cuda()
+        sizer = (lgb.Booster(model_file=str(ROOT / args.get("sizer", "models/sizing_v2") / "model.txt"))
+                 if args.get("sizes") else None)
+        model = TrajNet(meta["n_num"], prep.cat_sizes, args["hidden"], args["layers"], args["width"],
+                    sizes=args.get("sizes", False)).cuda()
         model.load_state_dict(torch.load(ROOT / path / "model.pt", map_location="cuda"))
         for nm, pick in picks.items():
             D = Split(root, a.split, dmeta, prep, 0, 0, keep_raw=True,
-                      main=main_b if args.get("main_offset") else None, pick=pick)
+                      main=main_b if args.get("main_offset") else None, pick=pick, sizer=sizer)
             ev = evaluate(model, D, "cuda", None)
             mp = main_b.predict(D.raw[:, :len(main_b.feature_name())], num_threads=10)
             y = D.y
@@ -70,6 +73,13 @@ def main():
             for s, sn in enumerate(["pre", "flop", "turn", "river"]):
                 m = street == s
                 r[f"{sn} %"] = 100 * (lt[m].mean() / lm[m].mean() - 1)
+            sm = ~np.isnan(ev["size_ll"])
+            if sm.any():                       # predictive size loss (cards marginalised) vs the size model alone
+                r["size loss"], r["sizer"] = ev["size_ll"][sm].mean(), ev["size_base"][sm].mean()
+                r["size %"] = 100 * (r["size loss"] / r["sizer"] - 1)
+                for s_, sn in enumerate(["pre", "flop", "turn", "river"]):
+                    m = sm & (street == s_)
+                    r[f"size {sn} %"] = 100 * (ev["size_ll"][m].mean() / ev["size_base"][m].mean() - 1)
             r["hand reading"] = np.nanmean(g)
             r["shown"] = int((~np.isnan(g)).sum())
             rows.append(r)
@@ -80,8 +90,11 @@ def main():
     lines = [f"# Trajectory models by site ({a.split}, {a.data}, up to {a.n:,} trajectories per site)", "",
              "Predictive action log loss, change vs the main model in % (negative = better). Hand reading = nats "
              "gained on the true combo of shown hands (selected sample on PS/FTP/IPN: compare models only).", ""]
-    for col in ["all %", "pre %", "flop %", "turn %", "river %", "hand reading"]:
-        t = df.pivot(index="site", columns="model", values=col)[names]
+    cols_ = ["all %", "pre %", "flop %", "turn %", "river %", "hand reading"]
+    cols_ += [c for c in ["size loss", "sizer", "size %", "size pre %", "size flop %", "size turn %", "size river %"]
+              if c in df]
+    for col in cols_:
+        t = df.pivot(index="site", columns="model", values=col).reindex(columns=names)
         lines += [f"## {col}", "", "```", t.round(4).to_string(), "```", ""]
     # decision-weighted mean over sites
     w = df.pivot(index="site", columns="model", values="decisions")[names]

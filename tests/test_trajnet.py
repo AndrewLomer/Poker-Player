@@ -84,7 +84,7 @@ def test_showdown_term_skips_inconsistent_losers():
         last_pre_lp = None
         last_river = None
 
-        def decision_logp(self, num, cat, facing, pre, board, off):
+        def decision_logp(self, num, cat, facing, pre, board, off, size=None):
             return torch.full((len(num), 1326, 3), -math.log(3.0))
 
     import math
@@ -99,3 +99,28 @@ def test_showdown_term_skips_inconsistent_losers():
     m = Flat()
     loss, *_ = traj_loss(m, b, combo_bits("cpu"), show=ShowModel())
     assert torch.isfinite(loss) and m.last_sd_dropped == 1             # the straight "lost" to AK: term dropped
+
+
+def test_untrained_size_head_reproduces_size_model():
+    """sizes=True starts with zero size layers: log P(size | combo) = the size model's log prob for every combo."""
+    from poker_player.combos import boards_tensor
+    from poker_player.sizing import N_SIZES, valid_mask
+    from poker_player.trajnet import TrajNet
+
+    torch.manual_seed(0)
+    net = TrajNet(5, [4, 3], hidden=32, layers=1, width=16, sizes=True).eval()
+    n = 3
+    num, cat = torch.randn(n, 5), torch.zeros(n, 2, dtype=torch.long)
+    pre = torch.tensor([True, False, False])
+    facing = torch.tensor([True, False, True])
+    boards = torch.cat([torch.full((1, 5), -1), boards_tensor(["Kh8d4c2s7h", "Kh8d4c2s7h"])])
+    ctx = torch.tensor([0, 1, 2])                                            # preflop, postflop bet, postflop raise
+    valid = torch.as_tensor(valid_mask(ctx.numpy()))
+    p = torch.rand(n, N_SIZES) * valid
+    soff = torch.log((p / p.sum(1, keepdim=True)).clamp(min=1e-8))
+    lab = torch.tensor([2, 7, 11])
+    with torch.no_grad():
+        net.decision_logp(num, cat, facing, pre, boards, None, (torch.arange(n), lab, soff, valid))
+    rows, sla = net.last_size_la
+    want = soff.gather(1, lab[:, None])
+    assert torch.allclose(sla, want.expand(-1, sla.shape[1]), atol=1e-5)

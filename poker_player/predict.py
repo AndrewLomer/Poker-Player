@@ -311,7 +311,10 @@ class Predictor:
         sizes = []
         q = None
         if can_raise:
-            if used_cards:
+            if traj is not None and traj.has_sizes:
+                q = traj.size_probs(x, [s.hero_cards], [board], self.size_model.predict(x))[0]
+                models["size"] = f"{self.paths[traj_key]} (card size head, offset {self.paths['sizing']})"
+            elif used_cards:
                 R = Policy.raise_range(pi) if x[0, cols.index("hero_acted_this_street")] == 0 else np.full((1, 169), np.nan)
                 q = self.card_sizer.predict(x, R)[0, c]
                 models["size"] = f"{self.paths['card_sizing']} (tilt of {self.paths['sizing']})"

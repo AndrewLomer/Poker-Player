@@ -48,7 +48,7 @@ class Split:
     """A subset of trajectories of one split, preprocessed, in CPU memory."""
 
     def __init__(self, root: Path, split: str, meta: dict, prep: Prep | None, max_traj: int, seed: int,
-                 keep_raw: bool = False, main=None, pick: np.ndarray | None = None):
+                 keep_raw: bool = False, main=None, pick: np.ndarray | None = None, sizer=None):
         cols = meta["columns"]
         n, k = meta["rows"][split], len(cols)
         start = np.fromfile(root / f"{split}.start.i64", np.int64)
@@ -75,6 +75,27 @@ class Split:
                                        for i in range(0, len(Xs), 1_000_000)])
         self.facing = Xs[:, cols.index("facing_bet")] > 0
         self.pre = Xs[:, cols.index("street")] == 0
+        # bet sizes: label per bet/raise row, the size model's log probs (fixed offset) and the valid buckets
+        self.size = None
+        if sizer is not None and (root / f"{split}.size.i8").exists():
+            from poker_player.sizing import context, renormalize
+
+            size = np.fromfile(root / f"{split}.size.i8", np.int8)[idx]
+            r = np.flatnonzero(size >= 0)
+            ns = len(np.fromfile(root / f"{split}.size.i8", np.int8))
+            sstat = np.memmap(root / f"{split}.sstat.f32", np.float32, "r", shape=(ns, sizer.num_feature() - k))
+            ctx = context(self.pre[r], self.facing[r])
+            soff = []
+            for i in range(0, len(r), 1_000_000):
+                j = r[i:i + 1_000_000]
+                Z = np.concatenate([Xs[j], np.asarray(sstat[idx[j]])], 1)
+                P = renormalize(sizer.predict(Z, num_threads=10), ctx[i:i + 1_000_000])
+                soff.append(np.log(np.clip(P, 1e-8, 1)).astype(np.float16))
+            self.size = size
+            self.spos = np.full(len(size), -1, np.int64)
+            self.spos[r] = np.arange(len(r))
+            self.soff = np.concatenate(soff) if soff else np.zeros((0, 15), np.float16)
+            self.sctx = ctx.astype(np.int8)
         self.raw = Xs if keep_raw else None
         del Xs
         self.y = np.fromfile(root / f"{split}.y.i8", np.int8)[idx].astype(np.int64)
@@ -97,11 +118,19 @@ class Split:
         idx = np.repeat(self.start[tids], lens) + (np.arange(lens.sum()) - np.repeat(np.cumsum(lens) - lens, lens))
         seg = np.repeat(np.arange(len(tids)), lens)
         t = lambda a, **kw: torch.as_tensor(a, **kw).to(dev, non_blocking=True)  # noqa: E731
+        size = None
+        if self.size is not None:
+            from poker_player.sizing import valid_mask
+
+            rr = np.flatnonzero(self.size[idx] >= 0)
+            sp = self.spos[idx[rr]]
+            size = (t(rr), t(self.size[idx[rr]].astype(np.int64)), t(self.soff[sp]).float(),
+                    t(valid_mask(self.sctx[sp])))
         return dict(num=t(self.num[idx], dtype=torch.float16).float(), cat=t(self.cat[idx]).long(),
                     facing=t(self.facing[idx]), pre=t(self.pre[idx]), board=t(self.board[idx]), y=t(self.y[idx]),
                     seg=t(seg), last=t(np.cumsum(lens) - 1), first=t(np.cumsum(lens) - lens),
                     combo=t(self.combo[tids]), dead=t(self.dead[tids]), idx=idx,
-                    off=None if self.off is None else t(self.off[idx]).float(),
+                    off=None if self.off is None else t(self.off[idx]).float(), size=size,
                     **({} if self.sd is None else dict(sd=t(self.sd[tids]), beat=t(self.beat[tids]),
                                                        cond=t(self.cond[tids]), site=t(self.site[tids]),
                                                        fboard=t(self.fboard[tids]))))
@@ -117,8 +146,10 @@ def traj_loss(model, b, bits, mono=0.0, edges=None, river_mono=0.0, show=None):
     """Mean negative log likelihood per trajectory (+ mono * preflop monotonicity violations per trajectory, also
     stored in model.last_mono), and the per-decision log pi (N, 1326, 3). With a ShowModel `show` and outcome fields
     in the batch, trajectories lost at showdown get the showdown term (trajnet.showdown_logterm)."""
-    lp = model.decision_logp(b["num"], b["cat"], b["facing"], b["pre"], b["board"], b["off"])
+    lp = model.decision_logp(b["num"], b["cat"], b["facing"], b["pre"], b["board"], b["off"], b.get("size"))
     la = lp.gather(2, b["y"][:, None, None].expand(-1, N_COMBOS, 1)).squeeze(2)       # (N, 1326)
+    if getattr(model, "last_size_la", None) is not None:                              # + log P(size | combo)
+        la = la.index_add(0, model.last_size_la[0], model.last_size_la[1].to(la.dtype))
     S = torch.zeros(len(b["combo"]), N_COMBOS, device=la.device).index_add_(0, b["seg"], la)
     blocked = board_bits(b["board"][b["last"]]) | b["dead"]
     valid = (bits[None] & blocked[:, None]) == 0
@@ -160,6 +191,7 @@ def evaluate(model, D: Split, dev, main_p: np.ndarray | None, bs=1024):
     N = len(D.y)
     pred = np.zeros((N, 3), np.float32)
     true_lp, prior_lp, tr_nll = np.full(D.T, np.nan), np.full(D.T, np.nan), np.zeros(D.T)
+    size_ll, size_base = np.full(N, np.nan), np.full(N, np.nan)     # per bet/raise row: -log P(size), model / offset
     for i in range(0, D.T, bs):
         tids = np.arange(i, min(i + bs, D.T))
         b = D.batch(tids, dev)
@@ -174,6 +206,18 @@ def evaluate(model, D: Split, dev, main_p: np.ndarray | None, bs=1024):
         post = torch.softmax(logpost, 1)
         p = torch.einsum("nk,nka->na", post, lp.exp())
         pred[b["idx"]] = p.float().cpu().numpy()
+        if getattr(model, "last_size_la", None) is not None and b.get("size") is not None:
+            # predictive size: posterior after earlier decisions AND this decision's action (the raise), then
+            # P(size) = sum_c post(c) P(size | c); the size model alone = the offset at the label
+            rows, sla = model.last_size_la
+            act = lp.gather(2, b["y"][:, None, None].expand(-1, N_COMBOS, 1)).squeeze(2)[rows]
+            lpst = torch.log_softmax(torch.where(valid_t[rows], prev[rows] + act.float(),
+                                                 torch.full_like(act.float(), -math.inf)), 1)
+            ps = torch.logsumexp(lpst + sla.float(), 1)
+            r_np = b["idx"][rows.cpu().numpy()]
+            size_ll[r_np] = -ps.cpu().numpy()
+            _, lab, soff, _ = b["size"]
+            size_base[r_np] = -soff.gather(1, lab[:, None]).squeeze(1).cpu().numpy()
         shown = (b["combo"] >= 0)
         post_all = torch.log_softmax(S + logprior, 1)
         tl = post_all.gather(1, b["combo"].clamp(min=0)[:, None]).squeeze(1)
@@ -182,7 +226,7 @@ def evaluate(model, D: Split, dev, main_p: np.ndarray | None, bs=1024):
         true_lp[tids[sh]] = tl.cpu().numpy()[sh]
         prior_lp[tids[sh]] = pl.cpu().numpy()[sh]
     model.train()
-    return {"pred": pred, "true_lp": true_lp, "prior_lp": prior_lp}
+    return {"pred": pred, "true_lp": true_lp, "prior_lp": prior_lp, "size_ll": size_ll, "size_base": size_base}
 
 
 @torch.no_grad()
@@ -248,6 +292,9 @@ def main() -> None:
     ap.add_argument("--mono", type=float, default=0.0, help="weight of the preflop fold-monotonicity penalty")
     ap.add_argument("--river-mono", type=float, default=0.0, help="weight of the river fold-monotonicity penalty")
     ap.add_argument("--showdown", action="store_true", help="use showdown outcomes + the loser show-rate model")
+    ap.add_argument("--sizes", action="store_true", help="also model bet sizes given the cards (size head; offset "
+                    "= --sizer's log probs; data needs size.i8/sstat.f32)")
+    ap.add_argument("--sizer", default="models/sizing_v2")
     ap.add_argument("--show-lr", type=float, default=1e-2, help="learning rate of the show-rate model")
     ap.add_argument("--init", default=None, help="model.pt to start from")
     ap.add_argument("--sites", nargs="+", default=None, help="train only on these sites (e.g. ABS ONG PTY)")
@@ -277,17 +324,21 @@ def main() -> None:
     init_prep = None                                # a fine-tune keeps the starting model's feature scaling
     if args.init and (ROOT / args.init).parent.joinpath("meta.json").exists():
         init_prep = Prep.from_state(json.loads((ROOT / args.init).parent.joinpath("meta.json").read_text())["prep"])
-    tr = Split(root, "train", meta, init_prep, 0, args.seed, main=main_b, pick=chunks[0])
+    sizer = lgb.Booster(model_file=str(ROOT / args.sizer / "model.txt")) if args.sizes else None
+    tr = Split(root, "train", meta, init_prep, 0, args.seed, main=main_b, pick=chunks[0], sizer=sizer)
+    if args.sizes and tr.size is None:
+        sys.exit("--sizes needs data built with size.i8 / sstat.f32 (scripts/build_traj_data.py)")
     prep = tr.prep
-    va = Split(root, "val", meta, prep, args.val_traj, args.seed, keep_raw=True, main=main_b)
+    va = Split(root, "val", meta, prep, args.val_traj, args.seed, keep_raw=True, main=main_b, sizer=sizer)
     n_train = len(pick)
     print(f"train {n_train:,} traj in {len(chunks)} chunk(s), first {tr.T:,} traj / {len(tr.y):,} dec | "
           f"val {va.T:,} / {len(va.y):,} | {time.time() - t0:.0f}s", flush=True)
 
     n_num = tr.num.shape[1]
-    model = TrajNet(n_num, tr.prep.cat_sizes, args.hidden, args.layers, args.width).to(dev)
+    model = TrajNet(n_num, tr.prep.cat_sizes, args.hidden, args.layers, args.width, sizes=args.sizes).to(dev)
     if args.init:
-        model.load_state_dict(torch.load(ROOT / args.init, map_location=dev))
+        missing, unexpected = model.load_state_dict(torch.load(ROOT / args.init, map_location=dev), strict=False)
+        assert not unexpected and all(k.startswith("size_") for k in missing), (missing, unexpected)
     edges = tuple(e.to(dev) for e in dominance_edges())
     show = ShowModel().to(dev) if args.showdown else None
     if args.showdown and tr.sd is None:
@@ -329,7 +380,8 @@ def main() -> None:
     from concurrent.futures import ThreadPoolExecutor
 
     pool = ThreadPoolExecutor(1)
-    load = lambda ci: Split(root, "train", meta, prep, 0, args.seed, main=main_b, pick=chunks[ci])  # noqa: E731
+    load = lambda ci: Split(root, "train", meta, prep, 0, args.seed, main=main_b, pick=chunks[ci],  # noqa: E731
+                            sizer=sizer)
     order = [ci for ep in range(args.epochs)
              for ci in (([0] + list(rng.permutation(np.arange(1, len(chunks))))) if ep == 0 else rng.permutation(len(chunks)))]
     loaded = {0: tr}
@@ -398,7 +450,15 @@ def main() -> None:
             "mean log posterior(true combo)": float(ev["true_lp"][sh].mean()),
             "info gained (nats)": float((ev["true_lp"] - ev["prior_lp"])[sh].mean())}
     pt = pd.DataFrame(preflop_table(model, va, cols, dev))
-    (out / "eval.json").write_text(json.dumps({"logloss": rows, "hand_reading": read,
+    srows = []
+    if not np.isnan(ev["size_ll"]).all():
+        sm = ~np.isnan(ev["size_ll"])
+        for name, m in [("all", sm)] + [(nm, sm & (street == k)) for k, nm in enumerate(["preflop", "flop", "turn",
+                                                                                          "river"])]:
+            a_, b_ = float(ev["size_ll"][m].mean()), float(ev["size_base"][m].mean())
+            srows.append({"bets/raises": name, "rows": int(m.sum()), "traj model": a_, "size model": b_,
+                          "change %": 100 * (a_ / b_ - 1)})
+    (out / "eval.json").write_text(json.dumps({"logloss": rows, "hand_reading": read, "size": srows,
                                                "preflop": pt.to_dict("records")}, indent=2))
 
     def block(df):
@@ -407,6 +467,8 @@ def main() -> None:
          f"Data {args.data} (sites {meta['sites']}); train {n_train:,} trajectories, "
          f"val {va.T:,} ({len(va.y):,}). {step} steps, {(time.time() - t0) / 60:.0f} min.", "",
          "## Predictive action log loss on val (P(a_t | x_t, earlier actions of the player this hand))", "", block(L), "",
+         *(["## Predictive size log loss on val (P(size | x_t, earlier actions and this raise; cards marginalised) "
+            f"vs {args.sizer})", "", block(pd.DataFrame(srows)), ""] if srows else []),
          "## Hand reading on shown val hands (posterior after all the player's actions)", "",
          "```\n" + json.dumps(read, indent=2) + "\n```", "",
          "## Preflop policy by hand class, first decision (val rows)", "",

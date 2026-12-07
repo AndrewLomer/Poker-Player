@@ -119,9 +119,15 @@ def river_mono_penalty(lp: torch.Tensor, cat: torch.Tensor, ok: torch.Tensor) ->
 
 
 class TrajNet(nn.Module):
+    """Latent-card policy. With sizes=True it also gives P(bet-size bucket | combo, x) on bet/raise rows
+    (poker_player.sizing, 15 buckets): logits = size_out(gelu(A h + g)) + size_base(h) + the size model's log
+    probabilities (models/sizing_v2, a fixed offset), impossible buckets masked. Both size layers start at zero, so
+    an untrained head reproduces the size model exactly and training learns only how cards tilt it."""
+
     def __init__(self, n_num: int, cat_sizes: list[int], hidden: int = 512, layers: int = 3, width: int = 128,
-                 card_hidden: int = 128, emb: int = 8, class_emb: int = 16):
+                 card_hidden: int = 128, emb: int = 8, class_emb: int = 16, sizes: bool = False):
         super().__init__()
+        self.sizes = sizes
         self.embs = nn.ModuleList(nn.Embedding(s, emb) for s in cat_sizes)
         blocks, d = [], n_num + emb * len(cat_sizes)
         for _ in range(layers):
@@ -135,10 +141,29 @@ class TrajNet(nn.Module):
                                   nn.Linear(card_hidden, card_hidden), nn.GELU(), nn.Linear(card_hidden, width))
         self.out = nn.Linear(width, 3)
         self.register_buffer("cls_num", class_numeric())
+        if sizes:
+            from poker_player.sizing import N_SIZES
 
-    def encode_x(self, num, cat):
+            self.size_base = nn.Linear(hidden, N_SIZES)
+            self.size_out = nn.Linear(width, N_SIZES)
+            for m in (self.size_base, self.size_out):
+                nn.init.zeros_(m.weight)
+                nn.init.zeros_(m.bias)
+        self.last_size_la = None
+
+    def encode_x(self, num, cat, with_size: bool = False):
         h = self.body(torch.cat([num] + [e(cat[:, i]) for i, e in enumerate(self.embs)], 1))
+        if with_size:
+            return self.A(h), self.base(h), (self.size_base(h) if self.sizes else None)
         return self.A(h), self.base(h)
+
+    def size_logp(self, a, sbase, g, soff, valid):
+        """a (N, W), sbase (N, 15), g (N, K, W) or (K, W), soff (N, 15) the size model's log probs, valid (N, 15)
+        bool -> (N, K, 15) log P(size | card, x)."""
+        z = F.gelu(a[:, None, :] + (g if g.dim() == 3 else g[None]))
+        logits = (self.size_out(z) + sbase[:, None, :]).float() + soff[:, None, :].float()
+        logits = logits.masked_fill(~valid[:, None, :], -1e4)
+        return F.log_softmax(logits, -1)
 
     def encode_cards(self, card_num: torch.Tensor, cls: torch.Tensor) -> torch.Tensor:
         return self.card(torch.cat([card_num, self.cls_emb(cls), self.cls_num[cls]], -1))
@@ -165,13 +190,15 @@ class TrajNet(nn.Module):
         g = self.encode_cards(card_numeric(H), cls[None].expand(len(boards), -1))
         return (g, H, ok) if with_feats else g
 
-    def decision_logp(self, num, cat, facing, pre, boards, off=None):
+    def decision_logp(self, num, cat, facing, pre, boards, off=None, size=None):
         """log pi for every combo: (N, 1326, 3). pre (N,) bool; boards (N, 5) (ignored preflop). The preflop rows'
         per-class (n_pre, 169, 3) log pi are kept in self.last_pre_lp (for mono_penalty), and for river rows facing a
-        bet (log pi, made-hand category, ok mask) in self.last_river (for river_mono_penalty)."""
-        self.last_pre_lp = self.last_river = None
+        bet (log pi, made-hand category, ok mask) in self.last_river (for river_mono_penalty).
+        size = (rows (R,) long, label (R,) long, soff (R, 15), valid (R, 15) bool) for bet/raise rows with a size:
+        self.last_size_la = (rows, (R, 1326) log P(observed size | combo))."""
+        self.last_pre_lp = self.last_river = self.last_size_la = None
         dev = num.device
-        a, base = self.encode_x(num, cat)
+        a, base, sbase = self.encode_x(num, cat, with_size=True)
         out = torch.empty(len(num), N_COMBOS, 3, device=dev)
         cc = combo_classes(dev)
         ip = torch.nonzero(pre).squeeze(1)
@@ -189,6 +216,22 @@ class TrajNet(nn.Module):
             ir = torch.nonzero((ub[inv, 4] >= 0) & facing[iq]).squeeze(1)
             if len(ir):
                 self.last_river = (lq[ir], H[inv[ir], :, 0].long(), ok[inv[ir]])
+        if size is not None and self.sizes and len(size[0]):
+            rows, lab, soff, valid = size
+            sla = torch.empty(len(rows), N_COMBOS, device=dev)
+            rp = pre[rows]
+            jp, jq = torch.nonzero(rp).squeeze(1), torch.nonzero(~rp).squeeze(1)
+            if len(jp):
+                r = rows[jp]
+                sl = self.size_logp(a[r], sbase[r], self.preflop_card_enc(dev), soff[jp], valid[jp])   # (n, 169, 15)
+                sla[jp] = sl.gather(2, lab[jp][:, None, None].expand(-1, sl.shape[1], 1)).squeeze(2)[:, cc]
+            if len(jq):
+                r = rows[jq]
+                ub2, inv2 = torch.unique(boards[r], dim=0, return_inverse=True)
+                g2 = self.postflop_card_enc(ub2)
+                sl = self.size_logp(a[r], sbase[r], g2[inv2], soff[jq], valid[jq])                    # (n, 1326, 15)
+                sla[jq] = sl.gather(2, lab[jq][:, None, None].expand(-1, N_COMBOS, 1)).squeeze(2)
+            self.last_size_la = (rows, sla)
         return out
 
 

@@ -229,7 +229,8 @@ class TrajModel:
         self.prep = Prep.from_state(self.meta["prep"])
         self.main = (main or MainModel(a["main"])) if a.get("main_offset") else None
         self.device = device or "cpu"
-        self.net = TrajNet(self.meta["n_num"], self.prep.cat_sizes, a["hidden"], a["layers"], a["width"])
+        self.net = TrajNet(self.meta["n_num"], self.prep.cat_sizes, a["hidden"], a["layers"], a["width"],
+                           sizes=a.get("sizes", False))
         self.net.load_state_dict(torch.load(self.path / "model.pt", map_location="cpu"))
         self.net.to(self.device).eval()
 
@@ -276,4 +277,43 @@ class TrajModel:
                 g = self.net.encode_cards(card_numeric(h), combo_classes(self.device)[k])  # (m, W)
                 lp = self.net.logp(a, base, g[:, None, :], facing, off)[:, 0]
             out[post] = lp.exp().cpu().numpy()
+        return out
+
+    @property
+    def has_sizes(self) -> bool:
+        return bool(getattr(self.net, "sizes", False))
+
+    def size_probs(self, X: np.ndarray, hole: list[str], boards: list[str | None], base: np.ndarray) -> np.ndarray:
+        """n x 15 P(size bucket | hole cards, x) from the size head (sizes=True models), given the size model's
+        n x 15 probabilities `base` (models/sizing_v2, impossible buckets zero) as the offset."""
+        from poker_player.cards import hand_class
+        from poker_player.combos import boards_tensor, combo_index, combo_features
+        from poker_player.trajnet import card_numeric, combo_classes
+
+        torch = self.torch
+        X = np.asarray(X, np.float32)
+        base = np.asarray(base, float)
+        valid = torch.as_tensor(base > 0, device=self.device)
+        soff = torch.as_tensor(np.log(np.clip(base, 1e-8, 1)), dtype=torch.float32, device=self.device)
+        pre = X[:, self.columns.index("street")] == 0
+        out = np.zeros((len(hole), base.shape[1]))
+        with torch.no_grad():
+            num, cat = self.prep(X[:, :len(self.columns)])
+            a, _, sbase = self.net.encode_x(torch.from_numpy(num).to(self.device),
+                                            torch.from_numpy(cat).to(self.device), with_size=True)
+            g = torch.empty(len(hole), a.shape[1], device=self.device)
+            ip = np.flatnonzero(pre)
+            if len(ip):
+                gp = self.net.preflop_card_enc(self.device)
+                g[torch.as_tensor(ip, device=self.device)] = gp[torch.as_tensor([hand_class(hole[i]) for i in ip],
+                                                                                device=self.device)]
+            iq = np.flatnonzero(~pre)
+            if len(iq):
+                H, ok = combo_features(boards_tensor([boards[i] for i in iq]).to(self.device))
+                k = torch.as_tensor([combo_index(hole[i]) for i in iq], device=self.device)
+                assert bool(ok[torch.arange(len(iq)), k].all()), "hole cards collide with the board"
+                g[torch.as_tensor(iq, device=self.device)] = self.net.encode_cards(
+                    card_numeric(H[torch.arange(len(iq)), k]), combo_classes(self.device)[k])
+            lp = self.net.size_logp(a, sbase, g[:, None, :], soff, valid)[:, 0]
+        out[:] = lp.exp().cpu().numpy()
         return out

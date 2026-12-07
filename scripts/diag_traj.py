@@ -34,7 +34,8 @@ def main():
     main_b = lgb.Booster(model_file=str(ROOT / args["main"] / "model.txt"))
     D = Split(root, a.split, dmeta, prep, a.n, args["seed"], keep_raw=True,
               main=main_b if args.get("main_offset") else None)
-    model = TrajNet(meta["n_num"], prep.cat_sizes, args["hidden"], args["layers"], args["width"]).cuda()
+    model = TrajNet(meta["n_num"], prep.cat_sizes, args["hidden"], args["layers"], args["width"],
+                    sizes=args.get("sizes", False)).cuda()
     model.load_state_dict(torch.load(Path(a.model) / "model.pt")); model.eval()
     ev = evaluate(model, D, "cuda", None)
     cols = dmeta["columns"]

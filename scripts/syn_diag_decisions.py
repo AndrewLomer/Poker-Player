@@ -32,7 +32,8 @@ for split in ["val", "test"]:
                              facing=D.raw[:, cols.index("facing_bet")] > 0, sd=np.repeat(D.sd, D.len)))
         if f.exists():
             L[n].append(np.load(f)); continue
-        model = TrajNet(meta["n_num"], prep.cat_sizes, args["hidden"], args["layers"], args["width"]).cuda()
+        model = TrajNet(meta["n_num"], prep.cat_sizes, args["hidden"], args["layers"], args["width"],
+                    sizes=args.get("sizes", False)).cuda()
         model.load_state_dict(torch.load(ROOT / p / "model.pt")); model.eval()
         cc = card_cond_loss(model, D, "cuda"); np.save(f, cc); L[n].append(cc)
 L = {n: np.concatenate(v) for n, v in L.items()}

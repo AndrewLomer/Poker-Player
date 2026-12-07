@@ -32,7 +32,8 @@ def gains(name, path, split):
     prep = Prep.from_state(meta["prep"])
     main_b = lgb.Booster(model_file=str(ROOT / args["main"] / "model.txt"))
     D = Split(root, split, dmeta, prep, 0, args["seed"], main=main_b if args.get("main_offset") else None)
-    model = TrajNet(meta["n_num"], prep.cat_sizes, args["hidden"], args["layers"], args["width"]).cuda()
+    model = TrajNet(meta["n_num"], prep.cat_sizes, args["hidden"], args["layers"], args["width"],
+                    sizes=args.get("sizes", False)).cuda()
     model.load_state_dict(torch.load(ROOT / path / "model.pt")); model.eval()
     ev = evaluate(model, D, "cuda", None)
     g = ev["true_lp"] - ev["prior_lp"]

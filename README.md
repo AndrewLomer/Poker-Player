@@ -26,7 +26,7 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 91 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 92 tests should pass (API tests skip without models/).
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -437,4 +437,15 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
   It also writes size.i8 (bet-size bucket of each bet/raise, poker_player.sizing) and sstat.f32 (the player's sizing
   tendencies on those rows; X + sstat = sizing_v2's inputs). `data/processed/traj_all2` (67 GB) = traj_all + these,
   otherwise identical (rows, trajectories, labels, outcomes checked); traj_all can go.
+- Card-dependent sizing in the latent-card model (2026-12-08): TrajNet(sizes=True) adds a size head, logits =
+  size_out(gelu(A h + g)) + size_base(h) + log sizing_v2 (offset; impossible buckets masked; zero-init, so untrained =
+  sizing_v2). The hidden-card likelihood adds log P(size | combo) on bet/raise rows (train_traj.py --sizes --sizer).
+  models/traj_v9_sizes = v8_all fine-tuned with it (24M trajectories of traj_all2, lr 2e-4, 82 min). Test, 150k
+  trajectories per site (reports/traj/sites_v9.md): action loss vs main -0.42% pooled (v8_all -0.37%), better on every
+  site and street except ABS flop (-0.52 vs -0.54%); hand reading +0.02-0.03 nats on every site; predictive size loss
+  vs sizing_v2 -0.09 to -0.20% per site, river -0.30 to -0.74%. API eval with hero cards (reports/eval/api_v9,
+  scripts/eval_api.py --traj): card size loss 0.891 vs 0.913 with CardSizer/PostCardSizer, better on every site
+  (FTP 1.000 -> 0.968, ABS 0.933 -> 0.902); card action loss 0.511 -> 0.510. Spot tests 36/36. Size effect in spots
+  is mild (river checked to on PS: nut straight mean bet 10.9, 33 8.7). Not yet the API default (needs a models-v4
+  release); Predictor uses the size head whenever the card model has one.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

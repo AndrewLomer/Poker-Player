@@ -171,10 +171,11 @@ def main() -> None:
     ap.add_argument("--sites", nargs="+", default=["ABS", "FTP", "ONG", "PS", "PTY"])
     ap.add_argument("--cards", action="store_true", help="also score with hero cards where they are known")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--traj", default=None, help="card model for the API (default: the Predictor default)")
     ap.add_argument("--out", default="reports/eval/api")
     a = ap.parse_args()
     t0 = time.time()
-    P = Predictor()
+    P = Predictor(traj=a.traj, traj_preflop=a.traj) if a.traj else Predictor()
     orig = P.features
 
     def feats(s):
