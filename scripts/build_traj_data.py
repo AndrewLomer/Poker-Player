@@ -25,6 +25,11 @@ Writes per split (train/val/test; same player x date splits as build_features.py
     {split}.site.i8     per trajectory: index into SITES
     meta.json
 
+--synthetic-hide (method check, train_traj.py --showdown): hide showdown LOSERS' cards with a known PokerStars-like
+rule (SYN_RULE; same form as trajnet.ShowModel), deterministically per (hand, player), also removing them from the
+other players' dead cards. Built on ABS, where every showdown hand is shown, it tests whether the showdown model
+recovers the full-information fit.
+
 Showdown outcomes matter on PS/FTP/IPN, where losers' cards are often hidden (winners' never): a hidden showdown
 player there is a loser, and train_traj.py constrains their combo to lose to the winner's shown hand.
 """
@@ -87,6 +92,56 @@ def raw_outcomes(hand_ids: np.ndarray) -> dict:
     return out
 
 
+# synthetic hiding rule: logit P(loser shown) = alpha + beta * category gap / 8 + gamma * 1[same category], per
+# situation (0 all-in before river, 1 river last aggressor, 2 river called); PS-like rates from the step 2 smoke fit:
+# 0.50 flat; 0.65 flat; 0.41 same category / 0.29 one below / 0.23 three below
+SYN_RULE = {0: (0.0, 0.0, 0.0), 1: (0.619, 0.0, 0.0), 2: (-0.738, -1.252, 0.374)}
+
+
+def synthetic_hide(info, raw: dict):
+    """Set info["cards"] to None for showdown losers hidden by SYN_RULE. Returns the number hidden."""
+    import math
+    import zlib
+
+    import torch
+
+    from poker_player.combos import card_ids, combo_index, hand_ranks
+
+    shown = info[info["sd"] & info["cards"].notna()]
+    cand = {}                                                 # hand -> (board ids, winners' combos, losers)
+    for h, g in shown.groupby(level=0):
+        r = raw.get(h)
+        if r is None:
+            continue
+        players, win, fboard, early, last_aggr = r
+        ids = card_ids(fboard)
+        if len(ids) < 5:
+            continue
+        pl = list(g.index.get_level_values(1))
+        winners = [combo_index(c) for p_, c in zip(pl, g["cards"]) if win[players.index(p_)] > 0]
+        losers = [(p_, combo_index(c), 0 if early else (1 if last_aggr == players.index(p_) else 2))
+                  for p_, c in zip(pl, g["cards"]) if win[players.index(p_)] == 0]
+        if winners and losers:
+            cand[h] = (ids, winners, losers)
+    if not cand:
+        return 0
+    hs = list(cand)
+    R, _ = hand_ranks(torch.tensor([cand[h][0] for h in hs]))
+    hidden = 0
+    for i, h in enumerate(hs):
+        _, winners, losers = cand[h]
+        best = max(int(R[i, k]) for k in winners)
+        for p_, k, c in losers:
+            gap = best // 13 ** 5 - int(R[i, k]) // 13 ** 5
+            a, b, g_ = SYN_RULE[c]
+            s = 1 / (1 + math.exp(-(a + b * gap / 8 + g_ * (gap == 0))))
+            u = zlib.crc32(f"{h}|{p_}".encode()) / 2 ** 32
+            if u >= s:
+                info.loc[(h, p_), "cards"] = None
+                hidden += 1
+    return hidden
+
+
 def pd_unique(a):
     import pandas as pd
 
@@ -118,7 +173,7 @@ def bitmask(cards: list[str]) -> int:
     return m
 
 
-def work(files: list[str], cutoff: str, stats_dir: str) -> dict:
+def work(files: list[str], cutoff: str, stats_dir: str, hide: bool = False) -> dict:
     import pandas as pd
 
     import torch
@@ -129,6 +184,8 @@ def work(files: list[str], cutoff: str, stats_dir: str) -> dict:
     X, y, split, extra, cats, n_read = load_features(files, cutoff, stats_dir,
                                                      extra_cols=("hand_id", "player", "board"))
     info = hand_info(files)
+    raw = raw_outcomes(info.index.get_level_values(0).unique().to_numpy())
+    n_hidden = synthetic_hide(info, raw) if hide else 0
     hand = extra["hand_id"].astype(str).to_numpy()
     player = extra["player"].astype(str).to_numpy()
     key = pd.MultiIndex.from_arrays([hand, player])
@@ -157,8 +214,6 @@ def work(files: list[str], cutoff: str, stats_dir: str) -> dict:
     first = np.r_[True, codes[1:] != codes[:-1]]
     starts = np.flatnonzero(first)
     # showdown outcomes (per trajectory start row): status, best winner combo, situation, final board, site
-    sd_hands = np.unique(hand[starts])
-    raw = raw_outcomes(sd_hands)
     traj_sd = np.zeros(len(order), np.int8)
     traj_beat = np.full(len(order), -1, np.int16)
     traj_cond = np.zeros(len(order), np.int8)
@@ -201,7 +256,7 @@ def work(files: list[str], cutoff: str, stats_dir: str) -> dict:
             if traj_beat[a] == -2:
                 traj_beat[a] = best[hand[a]]
 
-    out = {"columns": list(X.columns), "categories": cats, "n_read": n_read}
+    out = {"columns": list(X.columns), "categories": cats, "n_read": n_read, "n_hidden": n_hidden}
     for k, name in enumerate(SPLITS):
         tr = starts[sp[starts] == k]
         ends = np.r_[starts[1:], len(codes)][sp[starts] == k]
@@ -228,6 +283,7 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--limit-files", type=int, default=None)
+    ap.add_argument("--synthetic-hide", action="store_true", help="hide showdown losers by SYN_RULE (method check)")
     args = ap.parse_args()
 
     files = sorted(f for s in args.sites for f in glob.glob(f"{args.input}/{s}-*/*.parquet"))
@@ -242,12 +298,15 @@ def main() -> None:
     handles = {s: {k: open(out / f"{s}.{e}", "wb") for k, e in {**dec_kinds, **traj_kinds}.items()} for s in SPLITS}
     lens = {s: [] for s in SPLITS}
     columns = categories = None
+    n_hidden = 0
     t0 = time.time()
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         wave = args.workers * 2
         for w in range(0, len(chunks), wave):
             batch = chunks[w: w + wave]
-            for res in pool.map(work, batch, [args.cutoff] * len(batch), [args.stats] * len(batch)):
+            for res in pool.map(work, batch, [args.cutoff] * len(batch), [args.stats] * len(batch),
+                                [args.synthetic_hide] * len(batch)):
+                n_hidden += res["n_hidden"]
                 columns, categories = columns or res["columns"], categories or res["categories"]
                 assert res["columns"] == columns and res["categories"] == categories
                 for s in SPLITS:
@@ -268,6 +327,8 @@ def main() -> None:
     (out / "meta.json").write_text(json.dumps({
         "columns": columns, "categories": categories, "rows": rows, "trajectories": trajs, "cutoff": args.cutoff,
         "seed": args.seed, "files": len(files), "sites": args.sites, "stats": args.stats,
+        "synthetic_hide": bool(args.synthetic_hide), "synthetic_rule": SYN_RULE if args.synthetic_hide else None,
+        "n_hidden": n_hidden,
         "y": ["fold", "check/call", "bet/raise"], "sites_index": SITES,
         "sd": ["no showdown", "won", "lost", "lost, no winner cards known"],
         "cond": ["all-in before river", "river, last aggressor", "river, called"]}, indent=2))

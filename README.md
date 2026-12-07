@@ -362,4 +362,21 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
   move in 700 steps). show.pt saved next to model.pt; learned rates in the report. Smoke fine-tune of v7_river (2 min):
   ABS and FTP all-in/last-aggressor losers ~100%; FTP river callers 22% (same category) .. 16% (3 below); PS all-in
   50-52% flat; PS river last aggressor 64-66%; PS river callers 41% / 29% / 23%: matches the winner-strength test.
+  Step 3 DONE (2026-12-07), result MIXED. `build_traj_data.py --synthetic-hide` hides ABS showdown losers by a known
+  PS-like rule (SYN_RULE: all-in 50%, river last aggressor 65%, river callers 41% / 29% / 23% for same category / 1 /
+  3 below; deterministic per hand x player; also removed from others' dead cards; features identical).
+  data/processed/traj_abs_full and traj_abs_hide (all 1,266 ABS files, 4.8M train trajectories, 130,979 losers
+  hidden). Three models trained identically from scratch (--main-offset --mono 1 --river-mono 1, lr 5e-4, 3 epochs,
+  ~46 min each): A models/syn_full (full data), B models/syn_hide_naive (hidden, plain likelihood), C
+  models/syn_hide_sd (hidden, --showdown). `scripts/synthetic_check.py` scores them on the FULL val/test
+  (reports/traj/synthetic_check_val.md, _test.md; ~1,900 shown winners and 1,900 shown losers per split).
+  * Show rates: C recovers the rule almost exactly (all-in 0.48-0.51 vs 0.50; last aggressor 0.65-0.66 vs 0.65;
+    river callers 0.415 / 0.289 / 0.252 / 0.219 / 0.162 vs 0.410 / 0.290 / 0.259 / 0.230 / 0.179 for gap 0/1/2/3/5).
+  * Losers (where hiding bites): C closes about 2/3 of B's gap to A. Hand reading val A 1.024 / B 0.988 / C 1.013,
+    test 1.115 / 1.080 / 1.102; river callers val 1.068 / 1.015 / 1.053, test 1.142 / 1.094 / 1.130. Card-conditional
+    action loss of losers val 0.530 / 0.539 / 0.532, test 0.504 / 0.513 / 0.507; on river decisions C = A.
+  * BUT winners are read worse by C than by A and B on both splits (val 1.319 / 1.325 / 1.303, test 1.414 / 1.421 /
+    1.395; card-conditional loss 0.505 / 0.504 / 0.509 val), so over all shown hands C ~ B (val 1.175 / 1.160 /
+    1.161, test 1.267 / 1.253 / 1.250). Predictive action loss vs main: C ~ A, B a little worse (val A -0.230, B -0.211, C -0.235; test A -0.248, B -0.234, C -0.245). One seed each: run-to-run noise
+    not measured, and the winner gap (~0.02 nats) is the size of the loser gain.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).
