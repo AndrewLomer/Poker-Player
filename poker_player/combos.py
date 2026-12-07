@@ -153,6 +153,86 @@ def combo_features(boards: torch.Tensor, device=None) -> tuple[torch.Tensor, tor
     return feats, ok
 
 
+def _top(mask: torch.Tensor, k: int) -> torch.Tensor:
+    """mask (..., 13) bool -> (..., k) float: the k highest ranks present, descending, -1 where fewer than k."""
+    ranks = torch.arange(13, device=mask.device, dtype=torch.float32)
+    return torch.where(mask, ranks, torch.full_like(ranks, -1.0)).topk(k, -1).values
+
+
+def _straight_high(present: torch.Tensor) -> torch.Tensor:
+    """present (..., 13) bool -> (...,) rank of the straight's top card (3 = five-high wheel), -1 if none."""
+    ext = torch.cat([present[..., 12:13], present], -1).to(torch.int8)            # index 0 = ace low
+    win = ext.unfold(-1, 5, 1).sum(-1) == 5                                         # (..., 10): top rank j + 3
+    hi = torch.arange(3, 13, device=present.device)
+    return torch.where(win, hi, torch.full_like(hi, -1)).max(-1).values
+
+
+def hand_ranks(boards: torch.Tensor, device=None) -> tuple[torch.Tensor, torch.Tensor]:
+    """Exact showdown strength of every combo on complete boards.
+
+    boards (B, 5) card ids (all dealt). Returns (B, 1326) int64 rank (higher wins, equal = split pot) and the
+    (B, 1326) ok mask (combo does not collide with the board). rank = category * 13^5 + up to five tie-break ranks
+    (0 = deuce .. 12 = ace) in base 13; categories as handstrength: 0 high card .. 8 straight flush.
+    Checked against pokerkit's StandardHighHand in tests/test_combos.py.
+    """
+    dev = device or boards.device
+    boards = boards.to(dev)
+    assert bool((boards >= 0).all()), "hand_ranks needs complete 5-card boards"
+    B = boards.shape[0]
+    C = torch.as_tensor(COMBO_CARDS, device=dev)
+    hole = torch.zeros(N_COMBOS, 52, dtype=torch.int8, device=dev)
+    hole[torch.arange(N_COMBOS, device=dev)[:, None], C] = 1
+    bd = torch.zeros(B, 52, dtype=torch.int8, device=dev)
+    bd.scatter_(1, boards, 1)
+    ok = (hole[None].to(torch.int16) * bd[:, None].to(torch.int16)).sum(-1) == 0
+    allc = (hole[None] + bd[:, None]).clamp(max=1).view(B, N_COMBOS, 13, 4).bool()    # rank x suit
+    rc = allc.sum(-1)                                                                  # (B, 1326, 13) rank counts
+    present = rc > 0
+    suit_n = allc.sum(-2)                                                              # (B, 1326, 4)
+    fsuit = suit_n >= 5                                                                # at most one suit with 7 cards
+    flush = fsuit.any(-1)
+    fr = (allc & fsuit[..., None, :]).any(-1)                                          # ranks in the flush suit
+
+    sf_hi = _straight_high(fr)
+    st_hi = _straight_high(present)
+    quad = _top(rc == 4, 1)[..., 0]
+    trips = _top(rc == 3, 2)                                                           # two trips possible
+    pairs = _top(rc == 2, 3)                                                           # three pairs possible
+    top5 = _top(present, 5)
+
+    def kickers(exclude: torch.Tensor, k: int) -> torch.Tensor:
+        """top k present ranks not in the excluded (..., m) rank list."""
+        ranks = torch.arange(13, device=dev, dtype=torch.float32)
+        ex = (ranks == exclude[..., None]).any(-2)                                     # (..., 13)
+        return _top(present & ~ex, k)
+
+    # (category, condition, tie-break ranks); checked best category first, unused tie-break slots are 0
+    has_fh = (trips[..., 0] >= 0) & ((trips[..., 1] >= 0) | (pairs[..., 0] >= 0))
+    fh_pair = torch.maximum(trips[..., 1], pairs[..., 0])
+    two_pair = pairs[..., 1] >= 0
+    cats = [
+        (8, sf_hi >= 0, [sf_hi.float()]),
+        (7, quad >= 0, [quad, kickers(quad[..., None], 1)[..., 0]]),
+        (6, has_fh, [trips[..., 0], fh_pair]),
+        (5, flush, list(_top(fr, 5).unbind(-1))),
+        (4, st_hi >= 0, [st_hi.float()]),
+        (3, trips[..., 0] >= 0, [trips[..., 0]] + list(kickers(trips[..., :1], 2).unbind(-1))),
+        (2, two_pair, [pairs[..., 0], pairs[..., 1], kickers(pairs[..., :2], 1)[..., 0]]),
+        (1, pairs[..., 0] >= 0, [pairs[..., 0]] + list(kickers(pairs[..., :1], 3).unbind(-1))),
+        (0, torch.ones_like(flush), list(top5.unbind(-1))),
+    ]
+    rank = torch.zeros(B, N_COMBOS, dtype=torch.int64, device=dev)
+    done = torch.zeros(B, N_COMBOS, dtype=torch.bool, device=dev)
+    for cat, cond, t in cats:
+        take = cond & ~done
+        v = torch.full_like(rank, cat)
+        for j in range(5):
+            v = v * 13 + (t[j].clamp(min=0).long() if j < len(t) else 0)
+        rank = torch.where(take, v, rank)
+        done |= take
+    return rank, ok
+
+
 def boards_tensor(boards: list[str | None]) -> torch.Tensor:
     out = np.full((len(boards), 5), -1, np.int64)
     for i, b in enumerate(boards):

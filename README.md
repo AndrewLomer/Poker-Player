@@ -26,7 +26,7 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 87 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 89 tests should pass (API tests skip without models/).
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -331,4 +331,24 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
   logs/diag_v7_river.log). IN THE API on every street (2026-12-07); spot test `test_strong_river_hands_rarely_fold`
   (nuts < 5%, set < 8%, nuts <= set <= top pair) fails v5_mono on all 6 sites. Models release: models-v2
   (dist/poker-player-models-v2.tar.gz, traj_v7_river instead of traj_v5_mono; scripts/download_models.py).
+- PokerStars / Full Tilt showdown visibility (2026-12-07, 40-120 raw files per site; scripts in the session, not kept):
+  at showdown WINNERS are always shown (PS, FTP, ABS 100%); LOSERS: ABS 100%, PS 46%, FTP 65%. So a hidden showdown
+  hand on PS/FTP is always a loser: hidden cards are NOT missing at random, and the ABS/ONG/PTY likelihood would be
+  biased there. Winnings are public, so the loss itself is known. FTP follows the rules: losers are shown 100% if they
+  were last aggressor or all-in before the river, else 44% (river mucks). PS does not: losers all-in before the river
+  are shown only 52% (real PS always tables all-ins), so much PS hiding is a recording artifact.
+  Card-dependence test (2-way, single winner; winners' cards are always visible): if hiding ignored the loser's
+  cards, winners would look the same whether the loser was shown or hidden. PS all-in before river: same (winner two
+  pair+ 71.7% vs 70.7%, preflop equity 0.663 vs 0.658) -> card-independent there. River, loser CALLED: hidden losers
+  lost to far stronger winners (PS two pair+ 70% vs 42%; FTP 64% vs 43%) -> beaten callers muck, close losers show:
+  card-dependent. River, loser was last aggressor (PS): mild (51% vs 59%).
+  Plan: (1) exact 7-card hand ranks for all 1,326 combos on a board (torch) so the likelihood can require a hidden
+  loser's combo to LOSE to the winner's shown hand; (2) a loser show-rate model s(shown | loser combo vs winner, public)
+  inside the latent-card likelihood (hidden loser: sum_c prior pi 1[c loses] (1 - s); shown loser: pi s), anchored by
+  ABS/ONG/PTY where everything is shown; (3) check it on ABS by hiding losers with a known PS-like rule and confirming
+  the fit recovers the full-data model; (4) rebuild traj data with outcomes for all sites, train with PS/FTP(/IPN).
+  Step 1 DONE (2026-12-07): `combos.hand_ranks(boards)` -> (B, 1326) exact showdown rank (category * 13^5 + five
+  tie-break ranks; equal = split) + ok mask, complete boards only. Every pair order matches pokerkit's StandardHighHand
+  on 70 boards x 35 combos incl. wheel, straight flushes, quads, two trips, three pairs (tests/test_combos.py).
+  1,024 boards in 0.18 s on GPU, ~1 GB peak.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).
