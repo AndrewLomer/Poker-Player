@@ -426,4 +426,15 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
   re-measured (worst site: AA fold vs 3-bet 2.2%, river vs bet nuts 0.8% / set 1.8%; closest to a bound: 33 folds to
   a river bet 54% on IPN vs > 50%). Models release models-v3 (dist/poker-player-models-v3.tar.gz, same files as v2
   with traj_v8_all incl. show.pt instead of traj_v7_river; scripts/download_models.py TAG/NAME/SHA256 updated).
+- End-to-end API eval re-run with traj_v8_all (2026-12-08, same settings; reports/eval/api): public part unchanged
+  (main model / sizing_v2). With hero cards on shown hands (biased sample, model comparison only) action loss 0.523
+  (v7_river) -> 0.511; PS 0.577 -> 0.520, FTP 0.538 -> 0.521, others within 0.002. Size loss unchanged (0.912; sizes
+  still come from sizing_v2 + CardSizer / PostCardSizer).
+- build_traj_data.py speed-up (2026-12-08): the traj_all build took 5.3 h because of an O(n^2) `player[order][a]` in
+  the showdown loop (re-sorted the whole player array per trajectory: 55 of 75 s per mixed 20-file chunk) and a full
+  TOML parse of the raw files (now `read_phhs`, a line reader equal to tomllib on 29,938 hands, 8x faster; hand ranks
+  only for pots with 2+ winners). Now ~0.9 s per chunk with 8 workers: all 36,210 files in ~30 min.
+  It also writes size.i8 (bet-size bucket of each bet/raise, poker_player.sizing) and sstat.f32 (the player's sizing
+  tendencies on those rows; X + sstat = sizing_v2's inputs). `data/processed/traj_all2` (67 GB) = traj_all + these,
+  otherwise identical (rows, trajectories, labels, outcomes checked); traj_all can go.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

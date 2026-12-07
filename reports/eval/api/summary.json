@@ -105,12 +105,12 @@
     "action loss": {
       "rows": 4568,
       "public path": 0.8470544856,
-      "with hero cards": 0.5232469751
+      "with hero cards": 0.5108855896
     },
     "size loss": {
       "rows": 1433,
       "public path": 0.9213109678,
-      "with hero cards": 0.9122487268
+      "with hero cards": 0.9124959139
     }
   }
 }

@@ -23,6 +23,9 @@ Writes per split (train/val/test; same player x date splits as build_features.py
                         last aggressor, 2 river and the player called (only meaningful for sd 1/2)
     {split}.fboard.i8   per trajectory: final board, 5 card ids (-1 where the hand ended before it was dealt)
     {split}.site.i8     per trajectory: index into SITES
+    {split}.size.i8     per decision: bet-size bucket of a bet/raise (poker_player.sizing.SIZE_CLASSES), -1 otherwise
+    {split}.sstat.f32   per decision: the player's sizing tendencies (sizing.SIZE_FEATURES, earlier hands only;
+                        --size-stats) on bet/raise rows, NaN otherwise; X + these = the inputs of models/sizing_v2
     meta.json
 
 --synthetic-hide (method check, train_traj.py --showdown): hide showdown LOSERS' cards with a known PokerStars-like
@@ -55,11 +58,31 @@ SPLITS = ["train", "val", "test"]
 SITES = ["ABS", "FTP", "IPN", "ONG", "PS", "PTY"]
 
 
+def read_phhs(path: str) -> dict:
+    """Fast reader for the fields we need from a raw .phhs: table key -> (players, winnings, actions). Every value is
+    on one line ("key = [...]"), so this skips a full TOML parse (3x faster; equal to tomllib, see tests)."""
+    import re
+
+    q = re.compile(r"'((?:[^'\\]|\\.)*)'")
+    out, key, cur = {}, None, {}
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            if line.startswith("["):
+                if key is not None:
+                    out[key] = cur
+                key, cur = line.strip()[1:-1], {}
+            elif line.startswith(("players = ", "actions = ")):
+                cur[line[:7]] = q.findall(line)
+            elif line.startswith("winnings = "):
+                cur["winnings"] = [float(x) for x in line.split("=", 1)[1].strip()[1:-1].split(",") if x.strip()]
+    if key is not None:
+        out[key] = cur
+    return {k: (v.get("players", []), v.get("winnings", []), v.get("actions", [])) for k, v in out.items()}
+
+
 def raw_outcomes(hand_ids: np.ndarray) -> dict:
     """hand_id -> (players, winnings, final board, all-in before the river, last aggressor seat) from the raw .phhs
-    (TOML; table key = hand index + 1)."""
-    import tomllib
-
+    (table key = hand index + 1)."""
     out = {}
     by_file: dict[str, list[str]] = {}
     for h in pd_unique(hand_ids):
@@ -70,13 +93,12 @@ def raw_outcomes(hand_ids: np.ndarray) -> dict:
         raws = glob.glob(str(ROOT / "data/raw/handhq" / folder / "*" / (glob.escape(stem) + ".phhs")))
         if not raws:
             continue
-        with open(raws[0], "rb") as fh:
-            d = tomllib.load(fh)
+        d = read_phhs(raws[0])
         for h in hs:
             t = d.get(str(int(h.rpartition("/")[2]) + 1))
             if t is None:
                 continue
-            acts = t["actions"]
+            players, winnings, acts = t
             board, last_aggr, last_act = "", None, -1
             for j, a in enumerate(acts):
                 p = a.split()
@@ -88,7 +110,7 @@ def raw_outcomes(hand_ids: np.ndarray) -> dict:
                     if p[1] == "cbr":
                         last_aggr = int(p[0][1:]) - 1
             early = any(a.startswith("d db") for a in acts[last_act + 1:])
-            out[h] = (list(t["players"]), [float(w) for w in t["winnings"]], board, early, last_aggr)
+            out[h] = (list(players), list(winnings), board, early, last_aggr)
     return out
 
 
@@ -173,7 +195,7 @@ def bitmask(cards: list[str]) -> int:
     return m
 
 
-def work(files: list[str], cutoff: str, stats_dir: str, hide: bool = False) -> dict:
+def work(files: list[str], cutoff: str, stats_dir: str, hide: bool = False, size_stats: str = "") -> dict:
     import pandas as pd
 
     import torch
@@ -181,8 +203,22 @@ def work(files: list[str], cutoff: str, stats_dir: str, hide: bool = False) -> d
     from build_features import load_features
     from poker_player.combos import card_ids, combo_index, hand_ranks
 
+    from build_card_data import join_size_stats
+    from poker_player.sizing import SIZE_FEATURES, size_bucket
+
     X, y, split, extra, cats, n_read = load_features(files, cutoff, stats_dir,
-                                                     extra_cols=("hand_id", "player", "board"))
+                                                     extra_cols=("hand_id", "player", "board", "amount_to_bb",
+                                                                 "put_in_bb", "is_allin"))
+    # bet sizes (raw stacks: iPoker all-ins are known, so is_allin is fine) and sizing tendencies on bet/raise rows
+    y_ = np.asarray(y)
+    size = size_bucket(X["street"].to_numpy() == 0, extra["amount_to_bb"].to_numpy(), extra["put_in_bb"].to_numpy(),
+                       X["to_call_bb"].to_numpy(), X["pot_bb"].to_numpy(), extra["is_allin"].to_numpy(bool))
+    size = np.where(y_ == 2, size, -1).astype(np.int8)
+    sstat = np.full((len(y_), len(SIZE_FEATURES)), np.nan, np.float32)
+    if size_stats:
+        r = np.flatnonzero(y_ == 2)
+        sstat[r] = join_size_stats(files, size_stats, extra["hand_id"].to_numpy()[r],
+                                   extra["player"].to_numpy()[r]).to_numpy(np.float32)
     info = hand_info(files)
     raw = raw_outcomes(info.index.get_level_values(0).unique().to_numpy())
     n_hidden = synthetic_hide(info, raw) if hide else 0
@@ -202,6 +238,7 @@ def work(files: list[str], cutoff: str, stats_dir: str, hide: bool = False) -> d
     order = np.argsort(codes, kind="stable")
     arr = X.to_numpy(dtype=np.float32)[order]
     yy = np.asarray(y, np.int8)[order]
+    size, sstat = size[order], sstat[order]
     sp = np.asarray(split)[order]
     codes = codes[order]
     boards = extra["board"].astype(object).to_numpy()[order]
@@ -219,7 +256,8 @@ def work(files: list[str], cutoff: str, stats_dir: str, hide: bool = False) -> d
     traj_cond = np.zeros(len(order), np.int8)
     traj_fb = np.full((len(order), 5), -1, np.int8)
     traj_site = np.zeros(len(order), np.int8)
-    sd_flag = info["sd"].reindex(pd.MultiIndex.from_arrays([hand, player[order]])).to_numpy()
+    player_o = player[order]                                  # (indexing player[order][a] in the loop was O(n^2))
+    sd_flag = info["sd"].reindex(pd.MultiIndex.from_arrays([hand, player_o])).to_numpy()
     need_rank = {}
     for a in starts:
         h = hand[a]
@@ -232,7 +270,7 @@ def work(files: list[str], cutoff: str, stats_dir: str, hide: bool = False) -> d
         traj_fb[a, :len(ids)] = ids
         if not sd_flag[a]:
             continue
-        seat = players.index(player[order][a])
+        seat = players.index(player_o[a])
         won = win[seat] > 0
         traj_cond[a] = 0 if early else (1 if last_aggr == seat else 2)
         if won:
@@ -243,6 +281,9 @@ def work(files: list[str], cutoff: str, stats_dir: str, hide: bool = False) -> d
             traj_sd[a] = 3
             continue
         traj_sd[a] = 2
+        if len(winners) == 1:                                     # one winner: theirs is the best hand
+            traj_beat[a] = combo_index(winners[0])
+            continue
         need_rank[h] = (ids, winners)
         traj_beat[a] = -2                                         # filled below with the best winner's combo
     if need_rank:
@@ -266,6 +307,7 @@ def work(files: list[str], cutoff: str, stats_dir: str, hide: bool = False) -> d
         dead = np.array([bitmask([c for c in by_hand.get(hand[a], []) if c != cards[a]]) for a in tr],
                         dtype=np.uint64).view(np.int64)
         out[name] = {"X": np.ascontiguousarray(arr[idx]), "y": yy[idx], "board": B[idx], "len": lens.astype(np.int64),
+                     "size": size[idx], "sstat": np.ascontiguousarray(sstat[idx]),
                      "combo": combo, "dead": dead, "sd": traj_sd[tr], "beat": traj_beat[tr], "cond": traj_cond[tr],
                      "fboard": traj_fb[tr], "site": traj_site[tr]}
     return out
@@ -284,6 +326,8 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--limit-files", type=int, default=None)
     ap.add_argument("--synthetic-hide", action="store_true", help="hide showdown losers by SYN_RULE (method check)")
+    ap.add_argument("--size-stats", default="data/processed/sizing_stats_v1",
+                    help="sizing tendencies dir for sstat.f32 ('' = leave NaN)")
     args = ap.parse_args()
 
     files = sorted(f for s in args.sites for f in glob.glob(f"{args.input}/{s}-*/*.parquet"))
@@ -292,7 +336,7 @@ def main() -> None:
     chunks = [files[i: i + args.chunk_files] for i in range(0, len(files), args.chunk_files)]
     out = Path(args.output)
     out.mkdir(parents=True, exist_ok=True)
-    dec_kinds = {"X": "X.f32", "y": "y.i8", "board": "board.i8"}
+    dec_kinds = {"X": "X.f32", "y": "y.i8", "board": "board.i8", "size": "size.i8", "sstat": "sstat.f32"}
     traj_kinds = {"combo": "combo.i16", "dead": "dead.i64", "sd": "sd.i8", "beat": "beat.i16", "cond": "cond.i8",
                   "fboard": "fboard.i8", "site": "site.i8"}
     handles = {s: {k: open(out / f"{s}.{e}", "wb") for k, e in {**dec_kinds, **traj_kinds}.items()} for s in SPLITS}
@@ -305,7 +349,7 @@ def main() -> None:
         for w in range(0, len(chunks), wave):
             batch = chunks[w: w + wave]
             for res in pool.map(work, batch, [args.cutoff] * len(batch), [args.stats] * len(batch),
-                                [args.synthetic_hide] * len(batch)):
+                                [args.synthetic_hide] * len(batch), [args.size_stats] * len(batch)):
                 n_hidden += res["n_hidden"]
                 columns, categories = columns or res["columns"], categories or res["categories"]
                 assert res["columns"] == columns and res["categories"] == categories
@@ -326,7 +370,7 @@ def main() -> None:
         rows[s], trajs[s] = int(L.sum()), int(len(L))
     (out / "meta.json").write_text(json.dumps({
         "columns": columns, "categories": categories, "rows": rows, "trajectories": trajs, "cutoff": args.cutoff,
-        "seed": args.seed, "files": len(files), "sites": args.sites, "stats": args.stats,
+        "seed": args.seed, "files": len(files), "sites": args.sites, "stats": args.stats, "size_stats": args.size_stats,
         "synthetic_hide": bool(args.synthetic_hide), "synthetic_rule": SYN_RULE if args.synthetic_hide else None,
         "n_hidden": n_hidden,
         "y": ["fold", "check/call", "bet/raise"], "sites_index": SITES,

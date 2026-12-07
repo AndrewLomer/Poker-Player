@@ -1,6 +1,6 @@
 # End-to-end API evaluation (test split)
 
-30,970 test decisions from 28 site x stakes folders (ABS, FTP, ONG, PS, PTY; iPoker skipped: no stacks). Built by scripts/eval_api.py in 24 min.
+30,970 test decisions from 28 site x stakes folders (ABS, FTP, ONG, PS, PTY; iPoker skipped: no stacks). Built by scripts/eval_api.py in 50 min.
 
 ## Public path (no hero cards), as an API user without cards gets it
 
@@ -29,18 +29,18 @@ The API gives folding when checking is free probability 0 (a design choice). Rea
 
 ## With hero cards, on decisions whose cards appear in the hand history
 
-These players almost all reached showdown, so the rows are selected on later actions (they never folded later): action loss here rewards predicting few folds and is NOT an unbiased accuracy. Size loss is less affected. The unbiased action comparison is scripts/diag_traj.py (traj_v5_mono test -0.39% vs the main model, cards marginalised).
+These players almost all reached showdown, so the rows are selected on later actions (they never folded later): action loss here rewards predicting few folds and is NOT an unbiased accuracy. Size loss is less affected. The unbiased action comparison is scripts/diag_traj.py (traj_v8_all test -0.37% vs the main model over all six sites, cards marginalised).
 
 ```
              rows  public path  with hero cards
-action loss  4568       0.8471           0.5232
-size loss    1433       0.9213           0.9122
+action loss  4568       0.8471           0.5109
+size loss    1433       0.9213           0.9125
 
           rows  pub action  card action   raises  pub size  card size
 site                                                                 
-ABS  1052.0000      0.7895       0.4958 300.0000    0.9397     0.9334
-FTP   725.0000      0.8579       0.5375 269.0000    0.9915     0.9970
-ONG   773.0000      0.8440       0.4796 242.0000    0.9308     0.9254
-PS    722.0000      0.9002       0.5770 232.0000    0.8062     0.7985
-PTY  1296.0000      0.8600       0.5336 390.0000    0.9213     0.8970
+ABS  1052.0000      0.7895       0.4940 300.0000    0.9397     0.9332
+FTP   725.0000      0.8579       0.5211 269.0000    0.9915     1.0004
+ONG   773.0000      0.8440       0.4786 242.0000    0.9308     0.9254
+PS    722.0000      0.9002       0.5202 232.0000    0.8062     0.7964
+PTY  1296.0000      0.8600       0.5330 390.0000    0.9213     0.8970
 ```
