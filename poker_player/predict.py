@@ -263,97 +263,166 @@ class Predictor:
         return out
 
     def features(self, s: GameState):
-        st, full, i = self._replay(s)
-        acts = full + [f"p{i + 1} cc"]                  # dummy action: replay emits the state BEFORE it
-        rows = replay_hand(acts, _stacks(s),
-                           [s.small_blind, s.big_blind] + [0] * (len(s.players) - 2),
-                           [s.ante] * len(s.players), hand_id="api")
-        row = dict(rows[-1])
-        row.update(site=s.site, stakes=s.stakes, seat_count=float(s.seat_count) if s.seat_count else np.nan,
-                   date="", action="check", player=f"p{i + 1}")
-        X = build_features(pd.DataFrame([row]))
-        # player features: hero, opponents not folded, villain (last bettor/raiser still in, else the only opponent)
-        active = [k for k in range(len(s.players)) if st.statuses[k] and k != i]
-        stats = {k: self._stats(s, k) for k in range(len(s.players))}
-        last = next((int(r["seat"]) - 1 for r in reversed(rows[:-1]) if r["action"] in ("bet", "raise")), None)
-        vil = last if last in active else (active[0] if len(active) == 1 else None)
-        for st_name in PLAYER_STATS:
-            X[f"hero_{st_name}"] = np.float32(stats[i][st_name])
-            X[f"opp_{st_name}"] = np.float32(np.mean([stats[k][st_name] for k in active])) if active else np.nan
-            X[f"vil_{st_name}"] = np.float32(stats[vil][st_name]) if vil is not None else np.nan
-        for st_name in SIZE_STATS + ["opens_seen", "bets_seen"]:
-            X[f"hero_{st_name}"] = np.float32(stats[i][st_name])
-        for c, cats in self.categories.items():
+        x, rows, sts, idx = self.features_batch([s])
+        return x, rows[0], sts[0], idx[0]
+
+    def features_batch(self, states: list[GameState]):
+        """Feature matrix for several states at once (one build_features call: ~20x faster per state than one by
+        one). Returns (x n x columns, decision rows, pokerkit states, actor indices)."""
+        reps = [self._replay(s) for s in states]
+        rows, stat_cols = [], {}
+        for r, (s, (st, full, i)) in enumerate(zip(states, reps)):
+            acts = full + [f"p{i + 1} cc"]              # dummy action: replay emits the state BEFORE it
+            hand = replay_hand(acts, _stacks(s), [s.small_blind, s.big_blind] + [0] * (len(s.players) - 2),
+                               [s.ante] * len(s.players), hand_id="api")
+            row = dict(hand[-1])
+            row.update(site=s.site, stakes=s.stakes, seat_count=float(s.seat_count) if s.seat_count else np.nan,
+                       date="", action="check", player=f"p{i + 1}")
+            rows.append(row)
+            # player features: hero, opponents not folded, villain (last bettor/raiser still in, else the only opponent)
+            active = [k for k in range(len(s.players)) if st.statuses[k] and k != i]
+            stats = {k: self._stats(s, k) for k in range(len(s.players))}
+            last = next((int(h["seat"]) - 1 for h in reversed(hand[:-1]) if h["action"] in ("bet", "raise")), None)
+            vil = last if last in active else (active[0] if len(active) == 1 else None)
+            vals = {}
+            for name in PLAYER_STATS:
+                vals[f"hero_{name}"] = stats[i][name]
+                vals[f"opp_{name}"] = np.mean([stats[k][name] for k in active]) if active else np.nan
+                vals[f"vil_{name}"] = stats[vil][name] if vil is not None else np.nan
+            for name in SIZE_STATS + ["opens_seen", "bets_seen"]:
+                vals[f"hero_{name}"] = stats[i][name]
+            for c, v in vals.items():
+                stat_cols.setdefault(c, np.full(len(states), np.nan, np.float32))[r] = v
+        X = build_features(pd.DataFrame(rows))
+        for c, v in stat_cols.items():
+            X[c] = v
+        for c in self.categories:
             codes = X[c].cat.codes.astype("float32") if X[c].dtype.name == "category" else X[c]
             X[c] = codes.where(codes >= 0, np.nan)
         x = X[self.columns].to_numpy(np.float32)
-        return x, row, st, i
+        return x, rows, [r[0] for r in reps], [r[2] for r in reps]
 
     # ------------------------------------------------------------------ predict
     def predict(self, s: GameState, mode: Literal["sample", "argmax"] = "sample", seed: int | None = None,
                 n_reasons: int = 5) -> Decision:
-        x, row, st, i = self.features(s)
-        cols = self.columns
-        pre = row["street"] == "preflop"
-        to_call = float(st.checking_or_calling_amount or 0.0)
-        facing = to_call > 0
-        can_raise = st.can_complete_bet_or_raise_to()
-        lo = float(st.min_completion_betting_or_raising_to_amount) if can_raise else None
-        hi = float(st.max_completion_betting_or_raising_to_amount) if can_raise else None
-        stack_known = s.players[i].stack is not None
-        traj_key = "traj_preflop" if pre else "traj"
-        traj = self._traj(traj_key) if s.hero_cards else None
-        used_cards = bool(pre and s.hero_cards)            # preflop card sizes (CardSizer)
-        post_cards = bool(not pre and s.hero_cards and self.post_card_sizer is not None)
-        models = {"action": self.paths["main"], "size": self.paths["sizing"]}
-        board = "".join(a.split()[2] for a in s.actions if a.startswith("d db"))
+        return self.predict_batch([s], mode, seed, n_reasons)[0]
 
-        # action probabilities
-        if used_cards:
-            from poker_player.cards import hand_class
-            c = hand_class(s.hero_cards)
-        if traj is not None:
-            if pre:
-                pi = traj.preflop(x)                       # 1 x 169 x 3 (raising range for the size rescaling)
-                p = pi[0, c].astype(float)
+    def predict_batch(self, states: list[GameState], mode: Literal["sample", "argmax"] = "sample",
+                      seed: int | None = None, n_reasons: int = 0, rng: np.random.Generator | None = None
+                      ) -> list[Decision]:
+        """predict() for several states with batched feature building and model calls (the simulator's path).
+        Draws use one generator (rng, else default_rng(seed)) in state order, so a batch of one = predict()."""
+        if not states:
+            return []
+        X, rows, sts, idxs = self.features_batch(states)
+        rng = rng if rng is not None else np.random.default_rng(seed)
+        n, cols = len(states), self.columns
+        R = []                                          # per-state context
+        for r, (s, row, st, i) in enumerate(zip(states, rows, sts, idxs)):
+            pre = row["street"] == "preflop"
+            can_raise = st.can_complete_bet_or_raise_to()
+            key = "traj_preflop" if pre else "traj"
+            R.append(dict(
+                pre=pre, to_call=float(st.checking_or_calling_amount or 0.0), can_raise=can_raise,
+                lo=float(st.min_completion_betting_or_raising_to_amount) if can_raise else None,
+                hi=float(st.max_completion_betting_or_raising_to_amount) if can_raise else None,
+                stack_known=s.players[i].stack is not None, key=key,
+                traj=self._traj(key) if s.hero_cards else None, used_cards=bool(pre and s.hero_cards),
+                post_cards=bool(not pre and s.hero_cards and self.post_card_sizer is not None),
+                models={"action": self.paths["main"], "size": self.paths["sizing"]},
+                board="".join(a.split()[2] for a in s.actions if a.startswith("d db"))))
+            R[-1]["facing"] = R[-1]["to_call"] > 0
+
+        # action probabilities, one model call per group of states
+        from poker_player.cards import hand_class
+        P = np.zeros((n, 3))
+        pis = {}                                        # state -> 169 x 3 preflop policy (raising range)
+        groups: dict = {}
+        for r, c in enumerate(R):
+            if c["traj"] is not None:
+                g = ("traj", c["key"], c["pre"])
+            elif c["used_cards"]:
+                g = ("policy",)
+            elif self.main_net is not None:
+                g = ("net",)
             else:
-                p = traj.predict(x, [s.hero_cards], [board])[0].astype(float)
-            models["action"] = f"{self.paths[traj_key]} (latent-card policy, + main-model offset)"
-        elif used_cards:
-            pi = self.policy.predict(x)
-            p = pi[0, c].astype(float)
-            models["action"] = f"{self.paths['policy']} (+ premium rule)"
-        elif self.main_net is not None:
-            p = self.main_net.predict(x, [row["history"]], [row["position"]])[0]
-            models["action"] = f"{self.paths['main_net']} (neural, + action sequence)"
-        else:
-            p = self.main.predict(x)[0].astype(float)
+                g = ("main",)
+            groups.setdefault(g, []).append(r)
+        for g, rs in groups.items():
+            xs = X[rs]
+            if g[0] == "traj":
+                traj = R[rs[0]]["traj"]
+                if g[2]:
+                    pi = traj.preflop(xs)                   # k x 169 x 3
+                    for j, r in enumerate(rs):
+                        pis[r] = pi[j:j + 1]
+                        P[r] = pi[j, hand_class(states[r].hero_cards)]
+                else:
+                    P[rs] = traj.predict(xs, [states[r].hero_cards for r in rs], [R[r]["board"] for r in rs])
+                for r in rs:
+                    R[r]["models"]["action"] = f"{self.paths[g[1]]} (latent-card policy, + main-model offset)"
+            elif g[0] == "policy":
+                pi = self.policy.predict(xs)
+                for j, r in enumerate(rs):
+                    pis[r] = pi[j:j + 1]
+                    P[r] = pi[j, hand_class(states[r].hero_cards)]
+                    R[r]["models"]["action"] = f"{self.paths['policy']} (+ premium rule)"
+            elif g[0] == "net":
+                P[rs] = self.main_net.predict(xs, [rows[r]["history"] for r in rs], [rows[r]["position"] for r in rs])
+                for r in rs:
+                    R[r]["models"]["action"] = f"{self.paths['main_net']} (neural, + action sequence)"
+            else:
+                P[rs] = self.main.predict(xs)
+
+        # size distributions (given a bet/raise)
+        Q: dict[int, np.ndarray] = {}
+        can = [r for r in range(n) if R[r]["can_raise"]]
+        if can:
+            base = dict(zip(can, self.size_model.predict(X[can])))
+            tg: dict = {}
+            for r in can:
+                c = R[r]
+                if c["traj"] is not None and c["traj"].has_sizes:
+                    tg.setdefault(c["key"], []).append(r)
+                elif c["used_cards"]:
+                    x = X[r:r + 1]
+                    Rr = (Policy.raise_range(pis[r]) if x[0, cols.index("hero_acted_this_street")] == 0
+                          else np.full((1, 169), np.nan))
+                    Q[r] = self.card_sizer.predict(x, Rr)[0, hand_class(states[r].hero_cards)]
+                    c["models"]["size"] = f"{self.paths['card_sizing']} (tilt of {self.paths['sizing']})"
+                elif c["post_cards"]:
+                    from poker_player.handstrength import hand_features
+
+                    hs = np.array([hand_features(states[r].hero_cards, c["board"])], np.float32)
+                    Q[r] = self.post_card_sizer.predict(X[r:r + 1], hs, np.array([hand_class(states[r].hero_cards)]))[0]
+                    c["models"]["size"] = (f"{self.paths['post_card_sizing']} (hand-strength tilt of "
+                                           f"{self.paths['sizing']})")
+                else:
+                    Q[r] = base[r]
+            for key, rs in tg.items():
+                q = R[rs[0]]["traj"].size_probs(X[rs], [states[r].hero_cards for r in rs], [R[r]["board"] for r in rs],
+                                                np.stack([base[r] for r in rs]))
+                for j, r in enumerate(rs):
+                    Q[r] = q[j]
+                    R[r]["models"]["size"] = f"{self.paths[key]} (card size head, offset {self.paths['sizing']})"
+
+        out = []
+        for r in range(n):
+            out.append(self._finish(states[r], X[r:r + 1], rows[r], sts[r], idxs[r], R[r], P[r].astype(float),
+                                    Q.get(r), mode, rng, n_reasons))
+        return out
+
+    def _finish(self, s, x, row, st, i, c, p, q, mode, rng, n_reasons) -> Decision:
+        """Legality masks, size amounts and the draw for one state."""
+        to_call, facing, can_raise, lo, hi = c["to_call"], c["facing"], c["can_raise"], c["lo"], c["hi"]
+        stack_known = c["stack_known"]
         if not facing:
             p[0] = 0.0                                  # never fold for free
         if not can_raise:
             p[2] = 0.0
         p = p / p.sum()
-
-        # size distribution (given a bet/raise)
         sizes = []
-        q = None
         if can_raise:
-            if traj is not None and traj.has_sizes:
-                q = traj.size_probs(x, [s.hero_cards], [board], self.size_model.predict(x))[0]
-                models["size"] = f"{self.paths[traj_key]} (card size head, offset {self.paths['sizing']})"
-            elif used_cards:
-                R = Policy.raise_range(pi) if x[0, cols.index("hero_acted_this_street")] == 0 else np.full((1, 169), np.nan)
-                q = self.card_sizer.predict(x, R)[0, c]
-                models["size"] = f"{self.paths['card_sizing']} (tilt of {self.paths['sizing']})"
-            elif post_cards:
-                from poker_player.cards import hand_class
-                from poker_player.handstrength import hand_features
-
-                hs = np.array([hand_features(s.hero_cards, board)], np.float32)
-                q = self.post_card_sizer.predict(x, hs, np.array([hand_class(s.hero_cards)]))[0]
-                models["size"] = f"{self.paths['post_card_sizing']} (hand-strength tilt of {self.paths['sizing']})"
-            else:
-                q = self.size_model.predict(x)[0]
             q = q.astype(float)
             level = float(max(st.bets))
             pot = float(st.total_pot_amount)
@@ -372,7 +441,6 @@ class Predictor:
                      for k in np.flatnonzero(q > 0)]
 
         names = ["fold", "call" if facing else "check", "raise" if facing else "bet"]
-        rng = np.random.default_rng(seed)
         a = int(rng.choice(3, p=p)) if mode == "sample" else int(np.argmax(p))
         amount, bucket = None, None
         if a == 1 and facing:
@@ -382,13 +450,14 @@ class Predictor:
             w = np.array([z["prob"] for z in sizes])
             k = int(rng.choice(ks, p=w / w.sum())) if mode == "sample" else int(ks[np.argmax(w)])
             bucket, amount = SIZE_CLASSES[k], next(z["raise_to"] for z in sizes if z["bucket"] == SIZE_CLASSES[k])
-
+        t = c["traj"]
         return Decision(player=i + 1, position=row["position"], street=row["street"], to_call=to_call,
                         action=names[a], amount=amount, size_bucket=bucket,
                         action_probs={names[j]: float(p[j]) for j in range(3) if facing or j > 0},
                         sizes=sizes, legal={"fold": facing, "check": not facing, "call": facing,
                                             "raise": can_raise, "min_raise_to": lo, "max_raise_to": hi},
-                        used_cards=used_cards or traj is not None or (post_cards and can_raise), models=models, reasons=self.reasons(x, a, n_reasons))
+                        used_cards=c["used_cards"] or t is not None or (c["post_cards"] and can_raise),
+                        models=c["models"], reasons=self.reasons(x, a, n_reasons))
 
     @staticmethod
     def _amount(k, level, pot, to_call, put_in, lo, hi) -> float:

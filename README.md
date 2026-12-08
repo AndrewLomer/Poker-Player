@@ -26,7 +26,7 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 96 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 99 tests should pass (API tests skip without models/).
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -496,4 +496,22 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
   neither is clearly wrong; pass real stats where known. Models release models-v5 (dist/poker-player-models-v5.tar.gz
   = v4 files + models/seq_B2). Tests: test_action_tokens_pot_fractions, test_neural_main_model_is_the_public_action_model
   (96 pass).
+- Simulator (task 10.1, 2026-12-08; poker_player/sim.py, scripts/simulate.py): model players play whole hands against
+  each other. Real shuffled cards, the API with hero cards on every decision (traj_v9_sizes actions + sizes), sampled
+  actions, pokerkit plays out boards / all-ins / showdown, stacks topped up to 100 bb each hand, button rotates.
+  Players' stats (VPIP ... and sizing stats) are rebuilt after every hand with the training code (replay_hand ->
+  hand_events / size_events, shrunk to the population) and fed to their next decisions; players start with no
+  history. Tables run in lockstep through the new Predictor.predict_batch (features and model calls batched; predict()
+  is now a batch of one; 3.3 vs 27.6 ms per state). Output: report.md (sim vs real decisions_v2 hands with the same
+  number of players, same metric code), hands.phhs (PHH with hole cards and showdown 'sm' lines; loads in pokerkit
+  and replays to the same chips), decisions/hands parquet (gitignored). Bug found on the way: amounts must be applied
+  exactly as written (rounded), else float drift makes the table's and the API's replays disagree on legal raises.
+  `python scripts/simulate.py --site PS --stakes 100NLH --hands 100000 --out reports/sim/ps_100nl` (28 min):
+  postflop action shares within ~1-5 pts of real on every street; PFR 15.8% vs 14.3%, 3-bet 5.4 vs 5.2, c-bet 67 vs 65,
+  AF 2.37 vs 2.19, bet size 0.63 vs 0.60 pot. Off: far too few limps (2.2% vs 10.7%) and min-opens (3.0 vs 10.0%), so
+  fewer flops (35% vs 53% of hands) and showdowns (9.8 vs 18.4%); fold to 3-bet 58% vs 49%; all-in share 1.9 vs 4.9%
+  (real stacks vary, sim always 100 bb). Win rates by position are sensible (BTN +25, CO +20, HJ +14, UTG +8, SB -27,
+  BB -41 bb/100). Cause of the passive-play gap: one model with average stats is not the real MIX of player types, and
+  the stats feedback loop amplifies it: limp 6.7% in players' first 5 hands -> 2.1% after 300; fold to 3-bet 35% -> 58%;
+  the table drifts to a tight-reg style. Next: seat players with real players' stat profiles (task 6.3 / 10.2).
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

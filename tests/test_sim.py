@@ -1,0 +1,53 @@
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+have_models = all((ROOT / p).exists() for p in ["models/main/model.txt", "models/traj_v9_sizes/model.pt",
+                                                 "models/seq_B2/model.pt", "models/sizing_v2/model.txt"])
+
+
+def test_stakes_and_history_shrinkage():
+    from poker_player.sim import History, stakes_big_blind
+    assert stakes_big_blind("100NLH") == 1.0 and stakes_big_blind("25NLH") == 0.25
+    pop = {"vpip": 0.3, "pfr": 0.2, "threebet": 0.05, "limp": 0.1, "fold_to_3bet": 0.5, "cbet": 0.6, "af": 2.0,
+           "open_mult": 3.0, "open_min_rate": 0.1, "reraise_mult": 3.0, "bet_frac": 0.6, "postflop_raise_mult": 3.0,
+           "allin_rate": 0.05}
+    h = History(pop)
+    s = h.stats("new")
+    assert s["hands_seen"] == 0 and s["vpip"] == pytest.approx(0.3)          # no history: the population value
+
+
+@pytest.mark.skipif(not have_models, reason="trained models not present")
+def test_simulated_hands_are_complete_and_zero_sum(tmp_path):
+    from pokerkit import HandHistory
+
+    from poker_player.predict import Predictor
+    from poker_player.sim import History, STAT_ROW_COLS, phh, simulate, table_stats
+    P = Predictor()
+    out = list(simulate(P, "PS", "100NLH", n_players=6, hands=24, tables=8, seed=1))
+    hands = [h for h, _ in out]
+    assert len(hands) == 24 and sorted({h["table"] for h in hands}) == list(range(8))
+    for h, rows in out:
+        assert abs(sum(h["net"])) < 1e-6 and h["mismatches"] == 0                # chips conserved, no rake
+        assert rows and all(r["hand_id"] == h["hand_id"] for r in rows)
+    # hands load with pokerkit and replay to the same result
+    text = "\n".join(phh(h, "PS", "100NLH", k + 1) for k, h in enumerate(hands))
+    (tmp_path / "x.phhs").write_text(text)
+    with open(tmp_path / "x.phhs", "rb") as f:
+        loaded = list(HandHistory.load_all(f))
+    assert len(loaded) == 24
+    for hh in loaded:                                                             # load_all order is not file order
+        h = hands[hh.hand - 1]
+        *_, last = hh
+        assert np.allclose([float(v) - h["stack"] for v in last.stacks], h["net"])
+    # histories accumulate from the hands played
+    dec = pd.DataFrame([r for _, rows in out for r in rows])
+    hist = History(P.population["by_site_stakes"]["PS|100NLH"])
+    hist.update(dec[STAT_ROW_COLS])
+    seen = [hist.stats(p)["hands_seen"] for p in hands[0]["players"]]
+    assert all(v >= 1 for v in seen)
+    s = table_stats(dec, min_hands=1)
+    assert s["hands"] == 24 and 0 < s["stats"]["vpip"] < 1

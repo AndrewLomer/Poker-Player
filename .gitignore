@@ -6,3 +6,8 @@ __pycache__/
 logs/
 content
 dist/
+
+# simulator bulk outputs (re-create with scripts/simulate.py)
+reports/sim/*/hands.phhs
+reports/sim/*/hands.parquet
+reports/sim/*/decisions.parquet

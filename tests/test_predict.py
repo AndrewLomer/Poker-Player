@@ -160,3 +160,17 @@ def test_ipoker_unknown_stacks_change_only_amounts(predictor):
         assert {k: z["prob"] for k, z in qa.items()} == pytest.approx({k: z["prob"] for k, z in qb.items()})
         assert qa["all-in"]["raise_to"] == 100 and qb["all-in"]["raise_to"] is None
         assert b.legal["max_raise_to"] is None and b.legal["min_raise_to"] == a.legal["min_raise_to"]
+
+
+@pytest.mark.skipif(not have_models, reason="trained models not present")
+def test_predict_batch_matches_predict(predictor):
+    flop = ["p3 f", "p4 cbr 3", "p5 f", "p6 cc", "p1 f", "p2 cc", "d db AhKd2c"]
+    S = [state(), state(actions=["p3 f"], hero_cards="AhAd"), state(actions=flop, hero_cards="QsQh"),
+         state(actions=flop), state(actions=flop + ["p2 cc", "p4 cbr 5"], hero_cards="7c7d"),
+         state(site="IPN", players=[{"stack": None}] * 6, actions=["p3 cbr 3"]), state(players=[{"stack": 100}] * 2)]
+    one = [predictor.predict(s, mode="argmax", n_reasons=0) for s in S]
+    for a, b in zip(one, predictor.predict_batch(S, mode="argmax")):
+        assert (a.action, a.amount, a.models, a.legal) == (b.action, b.amount, b.models, b.legal)
+        assert all(np.isclose(a.action_probs[k], b.action_probs[k], atol=1e-5) for k in a.action_probs)
+        assert [z["raise_to"] for z in a.sizes] == [z["raise_to"] for z in b.sizes]
+        assert np.allclose([z["prob"] for z in a.sizes], [z["prob"] for z in b.sizes], atol=1e-5)
