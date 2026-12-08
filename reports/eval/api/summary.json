@@ -1,116 +1,126 @@
 {
   "public": {
     "all": {
-      "decisions": 30970.0,
-      "action loss": 0.6274904472,
-      "action acc": 0.7230545689,
-      "raises": 6178.0,
-      "size loss": 0.8649114306,
-      "size acc": 0.6558756879,
-      "joint loss": 0.800025895,
-      "p=0 events": 6.0
+      "decisions": 37294.0,
+      "action loss": 0.6377948264,
+      "action acc": 0.7133587172,
+      "raises": 7425.0,
+      "size loss": 0.8977165098,
+      "size acc": 0.6453872054,
+      "joint loss": 0.8165245171,
+      "p=0 events": 4.0
     },
     "ABS": {
-      "decisions": 6278.0,
-      "action loss": 0.6387106963,
-      "action acc": 0.7131251991,
-      "raises": 1306.0,
-      "size loss": 0.8030312229,
-      "size acc": 0.6753445636,
-      "joint loss": 0.8057637032,
-      "p=0 events": 2.0
+      "decisions": 6404.0,
+      "action loss": 0.6399081109,
+      "action acc": 0.7026858214,
+      "raises": 1352.0,
+      "size loss": 0.7896919604,
+      "size acc": 0.6878698225,
+      "joint loss": 0.8066263387,
+      "p=0 events": 1.0
     },
     "FTP": {
-      "decisions": 5874.0,
-      "action loss": 0.5816555534,
-      "action acc": 0.7579162411,
-      "raises": 1108.0,
-      "size loss": 0.8890159993,
-      "size acc": 0.6570397112,
-      "joint loss": 0.7493487313,
+      "decisions": 5917.0,
+      "action loss": 0.6206346603,
+      "action acc": 0.7306067264,
+      "raises": 1100.0,
+      "size loss": 0.9161746584,
+      "size acc": 0.6418181818,
+      "joint loss": 0.7909561279,
       "p=0 events": 0.0
     },
+    "IPN": {
+      "decisions": 5875.0,
+      "action loss": 0.6249552969,
+      "action acc": 0.7182978723,
+      "raises": 1196.0,
+      "size loss": 0.9094753002,
+      "size acc": 0.6496655518,
+      "joint loss": 0.8101012474,
+      "p=0 events": 1.0
+    },
     "ONG": {
-      "decisions": 4527.0,
-      "action loss": 0.6489977278,
-      "action acc": 0.7088579633,
-      "raises": 951.0,
-      "size loss": 0.9439176741,
-      "size acc": 0.6414300736,
-      "joint loss": 0.8472892471,
+      "decisions": 4439.0,
+      "action loss": 0.6649525112,
+      "action acc": 0.6943005181,
+      "raises": 941.0,
+      "size loss": 1.0309905661,
+      "size acc": 0.5823591923,
+      "joint loss": 0.8835067177,
       "p=0 events": 0.0
     },
     "PS": {
-      "decisions": 6615.0,
-      "action loss": 0.6361490095,
-      "action acc": 0.7133786848,
-      "raises": 1336.0,
-      "size loss": 0.8083605095,
-      "size acc": 0.6646706587,
-      "joint loss": 0.7994097262,
-      "p=0 events": 0.0
-    },
-    "PTY": {
-      "decisions": 7676.0,
-      "action loss": 0.6332426088,
-      "action acc": 0.721208963,
-      "raises": 1477.0,
-      "size loss": 0.901827329,
-      "size acc": 0.6391333785,
-      "joint loss": 0.8067703531,
-      "p=0 events": 4.0
-    },
-    "flop": {
-      "decisions": 5342.0,
-      "action loss": 0.616575661,
-      "action acc": 0.703481842,
-      "raises": 1524.0,
-      "size loss": 0.8303209452,
-      "size acc": 0.6430446194,
-      "joint loss": 0.8534549422,
+      "decisions": 6835.0,
+      "action loss": 0.6504917673,
+      "action acc": 0.7117776152,
+      "raises": 1431.0,
+      "size loss": 0.8791500431,
+      "size acc": 0.6394129979,
+      "joint loss": 0.8345537588,
       "p=0 events": 1.0
     },
-    "preflop": {
-      "decisions": 21229.0,
-      "action loss": 0.6250326166,
-      "action acc": 0.7404493853,
-      "raises": 3374.0,
-      "size loss": 0.8066901424,
-      "size acc": 0.6988737404,
-      "joint loss": 0.753242732,
+    "PTY": {
+      "decisions": 7824.0,
+      "action loss": 0.6321837463,
+      "action acc": 0.7175357873,
+      "raises": 1405.0,
+      "size loss": 0.9068549016,
+      "size acc": 0.6519572954,
+      "joint loss": 0.795032818,
+      "p=0 events": 1.0
+    },
+    "flop": {
+      "decisions": 6511.0,
+      "action loss": 0.6305624159,
+      "action acc": 0.6908309016,
+      "raises": 1833.0,
+      "size loss": 0.8824690975,
+      "size acc": 0.6366612111,
+      "joint loss": 0.8789982715,
       "p=0 events": 2.0
     },
-    "river": {
-      "decisions": 1635.0,
-      "action loss": 0.646713479,
-      "action acc": 0.6623853211,
-      "raises": 478.0,
-      "size loss": 1.2125016913,
-      "size acc": 0.4581589958,
-      "joint loss": 1.0011940958,
+    "preflop": {
+      "decisions": 25291.0,
+      "action loss": 0.6341465467,
+      "action acc": 0.7342928314,
+      "raises": 4057.0,
+      "size loss": 0.8346193222,
+      "size acc": 0.6810451072,
+      "joint loss": 0.768030165,
       "p=0 events": 0.0
     },
+    "river": {
+      "decisions": 2094.0,
+      "action loss": 0.6765795496,
+      "action acc": 0.6480420248,
+      "raises": 587.0,
+      "size loss": 1.2276323943,
+      "size acc": 0.4957410562,
+      "joint loss": 1.020715278,
+      "p=0 events": 2.0
+    },
     "turn": {
-      "decisions": 2764.0,
-      "action loss": 0.6560919001,
-      "action acc": 0.6631693198,
-      "raises": 802.0,
-      "size loss": 0.9684106591,
-      "size acc": 0.6172069825,
-      "joint loss": 0.9370851522,
-      "p=0 events": 3.0
+      "decisions": 3398.0,
+      "action loss": 0.6549059668,
+      "action acc": 0.6409652737,
+      "raises": 948.0,
+      "size loss": 0.9929413754,
+      "size acc": 0.6023206751,
+      "joint loss": 0.9319243376,
+      "p=0 events": 0.0
     }
   },
   "cards": {
     "action loss": {
-      "rows": 4568,
-      "public path": 0.8470544856,
-      "with hero cards": 0.5108855896
+      "rows": 5462,
+      "public path": 0.8505745167,
+      "with hero cards": 0.5242895534
     },
     "size loss": {
-      "rows": 1433,
-      "public path": 0.9213109678,
-      "with hero cards": 0.9124959139
+      "rows": 1634,
+      "public path": 0.9938878299,
+      "with hero cards": 0.9746742371
     }
   }
 }

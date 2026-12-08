@@ -26,7 +26,7 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 92 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 94 tests should pass (API tests skip without models/).
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -455,4 +455,20 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
 - Disk cleanup (2026-12-08, ~86 GB): deleted data/processed/traj_all (= traj_all2 minus size fields), traj_full,
   traj_abs_full / traj_abs_hide, models/syn_*, dist v1-v3 archives (still on the GitHub releases). To re-run the
   synthetic check, rebuild the ABS sets with build_traj_data.py (--synthetic-hide for the hidden one) and retrain.
+- iPoker stacks (task 4.7, 2026-12-08). Recovery NOT feasible: iPoker shows a stack only for players who go all-in
+  (1.5% of player-hands); tracking it forward through later hands of the same file (net = winnings - chips put in)
+  would give a stack for only 2.8% of player-hands, and on re-reveal it was exact only 12% of the time (rebuys /
+  top-ups are not recorded). Instead the API accepts unknown stacks on iPoker: Player.stack may be None (site IPN
+  only; GameState rejects it elsewhere), replayed as 1e9 bb (training replayed iPoker with inf; features_v4 NaN all
+  stack features on IPN), so probabilities are identical to any given stack; the all-in size gets raise_to None and
+  legal max_raise_to None. CLI: --stack '?' / --stacks 100,?,... Checked: IPN 3-bet all-in share 15.8% vs < 1% on
+  sites with 100 bb stacks is right (data: 10.7% of IPN 3-bets vs a 2-4 bb open are all-in; PS 14%, FTP 13%; the
+  model cannot see that iPoker shovers are short). tests: test_unknown_stacks_only_on_ipoker,
+  test_ipoker_unknown_stacks_change_only_amounts.
+  API eval now includes iPoker (eval_api.py: actor's stack always unknown, others only where the data shows one;
+  each folder sampled with its own seed, so earlier reports' samples differ; rejected decisions counted): 37,294
+  decisions, 33 folders, 52 min (reports/eval/api). Action loss 0.6378 (main 0.6373; the free-fold rule costs 0.0014),
+  acc 71.3%; size loss 0.898 (sizing_v2 0.898) on 7,425 raises; joint 0.817. IPN: 5,875 decisions, action 0.625, size
+  0.910, joint 0.810, 0 rejected (others 15-66 per site, also before: not counted then). With hero cards (shown
+  hands, biased): card size loss 0.975 vs 0.994 public; IPN 1.084 vs 1.113.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

@@ -110,3 +110,26 @@ def test_traj_actions_follow_hand_strength(predictor):
     assert np.isclose(sum(p["QhJc"].values()), 1)
     checked = predictor.predict(state(actions=acts[:-1], hero_cards="7c7d"))       # BB first to act: no fold
     assert "fold" not in checked.action_probs
+
+
+def test_unknown_stacks_only_on_ipoker():
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError, match="only iPoker"):
+        state(site="PS", players=[{"stack": None}] * 6)
+    state(site="IPN", players=[{"stack": None}] * 6)
+
+
+@pytest.mark.skipif(not have_models, reason="trained models not present")
+def test_ipoker_unknown_stacks_change_only_amounts(predictor):
+    """The models ignore iPoker stacks (features_v4), so an unknown stack gives the same probabilities; only the
+    all-in amount and the raise cap are unknown."""
+    acts = ["p3 f", "p4 f", "p5 cbr 3", "p6 f", "p1 f"]
+    for hero in [None, "AhAd"]:
+        a = predictor.predict(state(site="IPN", actions=acts, hero_cards=hero), mode="argmax", n_reasons=0)
+        b = predictor.predict(state(site="IPN", actions=acts, hero_cards=hero, players=[{"stack": None}] * 6),
+                              mode="argmax", n_reasons=0)
+        assert a.action_probs == pytest.approx(b.action_probs)
+        qa, qb = ({z["bucket"]: z for z in d.sizes} for d in (a, b))
+        assert {k: z["prob"] for k, z in qa.items()} == pytest.approx({k: z["prob"] for k, z in qb.items()})
+        assert qa["all-in"]["raise_to"] == 100 and qb["all-in"]["raise_to"] is None
+        assert b.legal["max_raise_to"] is None and b.legal["min_raise_to"] == a.legal["min_raise_to"]

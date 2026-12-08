@@ -14,7 +14,10 @@ hand history are also scored WITH hero_cards; those players mostly reached showd
 later actions (they kept playing): its action loss favours low-fold predictions and is reported only next to the
 public path on the same rows, not as an accuracy claim.
 Probabilities are floored at 1e-6; the number of actual events the API gave probability 0 is reported.
-iPoker (IPN) is skipped: its stacks are unknown and the API needs stacks.
+iPoker (IPN): stacks are unknown in the data (shown only for players who go all-in), so the acting player's stack is
+always passed as unknown (stack=None, as an iPoker API user may); other players keep a stack only where the data
+shows one (all-in players), which keeps the replay consistent. The models ignore iPoker stacks (features_v4).
+Each folder's files are sampled with their own seed (seed, folder), so the sample does not depend on --sites.
 Also scores the raw component models (main, sizing_v2) on the same rows, so the effect of the API's own logic
 (legality masks, forced all-in sizes) is visible.
 """
@@ -41,6 +44,7 @@ from poker_player.predict import GameState, Predictor, SIZE_CLASSES  # noqa: E40
 from poker_player.sizing import size_bucket  # noqa: E402
 
 EPS = 1e-6
+SKIPPED: dict[str, int] = {}                     # site -> test decisions the API rejected (ValueError)
 PSTATS = ["vpip", "pfr", "threebet", "limp", "fold_to_3bet", "cbet", "af", "hands_seen"]
 SSTATS = ["open_mult", "open_min_rate", "reraise_mult", "bet_frac", "postflop_raise_mult", "allin_rate",
           "opens_seen", "bets_seen"]
@@ -80,7 +84,8 @@ def score_file(P: Predictor, folder: str, raw: str, cutoff: str, cards: bool, ma
         stacks = [float(x) for x in hh.starting_stacks]
         blinds = [float(x) for x in hh.blinds_or_straddles]
         antes = [float(x) for x in (hh.antes or [0] * len(stacks))]
-        if not np.isfinite(stacks).all() or any(blinds[2:]) or len(set(antes)) > 1:
+        ipn = site == "IPN"
+        if (not ipn and not np.isfinite(stacks).all()) or any(blinds[2:]) or len(set(antes)) > 1:
             continue
         names = list(hh.players)
         hid = rows["hand_id"].iloc[0]
@@ -91,7 +96,7 @@ def score_file(P: Predictor, folder: str, raw: str, cutoff: str, cards: bool, ma
         players = []
         for k, nm in enumerate(names):
             st = stats_dict(ps.loc[(idx, nm)] if (idx, nm) in ps.index else None, PSTATS)
-            players.append({"stack": stacks[k], "name": nm, "stats": st or None})
+            players.append({"stack": stacks[k] if np.isfinite(stacks[k]) else None, "name": nm, "stats": st or None})
         k = 0
         for j, a in enumerate(acts):
             p = a.split()
@@ -109,6 +114,8 @@ def score_file(P: Predictor, folder: str, raw: str, cutoff: str, cards: bool, ma
             pl = [dict(q) for q in players]
             if sz:
                 pl[seat] = {**hero, "stats": {**(hero["stats"] or {}), **sz}}
+            if ipn:
+                pl[seat]["stack"] = None                # never reveal the actor's stack (known only if all-in later)
             pre = r["street"] == "preflop"
             b = int(size_bucket([pre], [r["amount_to_bb"]], [r["put_in_bb"]], [r["to_call_bb"]], [r["pot_bb"]],
                                 [r["is_allin"]])[0]) if label == 2 else -1
@@ -122,6 +129,7 @@ def score_file(P: Predictor, folder: str, raw: str, cutoff: str, cards: bool, ma
                 if cards and seat in holes:
                     rec.update(score(P, GameState(**base, hero_cards=holes[seat]), label, b, "card"))
             except ValueError:
+                SKIPPED[site] = SKIPPED.get(site, 0) + 1
                 continue
             out.append(rec)
     return out
@@ -168,7 +176,7 @@ def main() -> None:
     ap.add_argument("--files-per-folder", type=int, default=3)
     ap.add_argument("--max-dec-per-file", type=int, default=400)
     ap.add_argument("--cutoff", default="2009-07-18")
-    ap.add_argument("--sites", nargs="+", default=["ABS", "FTP", "ONG", "PS", "PTY"])
+    ap.add_argument("--sites", nargs="+", default=["ABS", "FTP", "IPN", "ONG", "PS", "PTY"])
     ap.add_argument("--cards", action="store_true", help="also score with hero cards where they are known")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--traj", default=None, help="card model for the API (default: the Predictor default)")
@@ -184,13 +192,12 @@ def main() -> None:
         return res
 
     P.features = feats
-    rng = random.Random(a.seed)
     rows = []
     folders = sorted(Path(f).name for f in glob.glob(str(ROOT / "data/raw/handhq/*")) if Path(f).name.split("-")[0] in a.sites)
     for folder in folders:
         raws = sorted(glob.glob(str(ROOT / "data/raw/handhq" / folder / "*" / "*.phhs")))
         # files whose decisions include post-cutoff hands; the late period is the end of each folder's date range
-        rng.shuffle(raws)
+        random.Random(f"{a.seed}-{folder}").shuffle(raws)
         n_files = 0
         for raw in raws:
             if n_files >= a.files_per_folder:
@@ -209,8 +216,9 @@ def main() -> None:
                          "API size loss": [df["pub_s"].mean()], "sizing_v2": [df["size_s"].mean()]})
     lines = ["# End-to-end API evaluation (test split)", "",
              f"{len(df):,} test decisions from {df.groupby(['site', 'stakes']).ngroups} site x stakes folders "
-             f"({', '.join(a.sites)}; iPoker skipped: no stacks). Built by scripts/eval_api.py in "
-             f"{(time.time() - t0) / 60:.0f} min.", "",
+             f"({', '.join(a.sites)}; iPoker with unknown stacks). Built by scripts/eval_api.py in "
+             f"{(time.time() - t0) / 60:.0f} min. Test decisions the API rejected as illegal states "
+             f"(skipped): {json.dumps(SKIPPED) if SKIPPED else 'none'}.", "",
              "## Public path (no hero cards), as an API user without cards gets it", "",
              "```", pub.to_string(float_format=lambda v: f"{v:.4f}"), "```", "",
              "## API vs raw component models on the same rows", "",
@@ -236,7 +244,7 @@ def main() -> None:
                   "These players almost all reached showdown, so the rows are selected on later actions (they never "
                   "folded later): action loss here rewards predicting few folds and is NOT an unbiased accuracy. "
                   "Size loss is less affected. The unbiased action comparison is scripts/diag_traj.py "
-                  "(traj_v8_all test -0.37% vs the main model over all six sites, cards marginalised).", "",
+                  "(traj_v9_sizes test -0.42% vs the main model over all six sites, cards marginalised; scripts/eval_traj_sites.py).", "",
                   "```", both.to_string(float_format=lambda v: f"{v:.4f}"), "", by_site.to_string(
                       float_format=lambda v: f"{v:.4f}"), "```", ""]
         summary["cards"] = json.loads(both.to_json(orient="index"))

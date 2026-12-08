@@ -29,6 +29,11 @@ from poker_player.predict import GameState, Predictor
 BAR = 30
 
 
+
+def _stack(v: str) -> float | None:
+    return None if v.strip() == "?" else float(v)
+
+
 def _bar(p: float) -> str:
     return "#" * int(round(p * BAR))
 
@@ -42,10 +47,12 @@ def format_decision(d, show_reasons: bool = True) -> str:
     for k, v in d.action_probs.items():
         L.append(f"    {k:<6} {v:6.1%} {_bar(v)}")
     if d.sizes:
+        hi = d.legal["max_raise_to"]
         L.append(f"  size if {'raising' if d.to_call > 0 else 'betting'} (legal {d.legal['min_raise_to']:g}"
-                 f"-{d.legal['max_raise_to']:g}):")
-        for z in sorted(d.sizes, key=lambda z: z["raise_to"]):
-            L.append(f"    {z['bucket']:<20} to {z['raise_to']:<8g} {z['prob']:6.1%} {_bar(z['prob'])}")
+                 f"-{'stack (unknown)' if hi is None else f'{hi:g}'}):")
+        for z in sorted(d.sizes, key=lambda z: float("inf") if z["raise_to"] is None else z["raise_to"]):
+            to = "stack" if z["raise_to"] is None else f"{z['raise_to']:g}"
+            L.append(f"    {z['bucket']:<20} to {to:<8} {z['prob']:6.1%} {_bar(z['prob'])}")
     if show_reasons and d.reasons:
         L.append("  why (main model, log-odds toward the chosen action):")
         for r in d.reasons:
@@ -150,8 +157,9 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--players", type=int, default=6, help="number of players (2-10)")
-    common.add_argument("--stack", type=float, default=100.0, help="everyone's stack in chips")
-    common.add_argument("--stacks", type=lambda s: [float(x) for x in s.split(",")], help="per-player stacks, p1 first")
+    common.add_argument("--stack", type=_stack, default=100.0, help="everyone's stack in chips ('?' = unknown, IPN only)")
+    common.add_argument("--stacks", type=lambda s: [_stack(x) for x in s.split(",")],
+                        help="per-player stacks, p1 first ('?' = unknown, IPN only)")
     common.add_argument("--bb", type=float, default=1.0, help="big blind (chips)")
     common.add_argument("--sb", type=float, default=None, help="small blind (default bb/2)")
     common.add_argument("--ante", type=float, default=0.0)

@@ -16,6 +16,8 @@ GameState follows PHH (the training data's format):
   * Player stats (VPIP etc.) are optional; missing ones use the site x stakes population value, which is what
     the model saw for players with no history. The model was trained on stats shrunk toward the population
     (stat = (made + K * pop) / (opportunities + K)), so pass shrunk values for small samples.
+  * iPoker (site "IPN") only: a stack may be None (unknown, as in the iPoker data). The models never use iPoker
+    stacks, so probabilities are unchanged; the all-in size then has raise_to None and legal max_raise_to is None.
 The state is replayed with pokerkit: illegal actions, acting out of turn, or a state where nobody is to act raise
 ValueError.
 
@@ -77,7 +79,7 @@ class PlayerStats(BaseModel):
 
 class Player(BaseModel):
     name: str | None = None
-    stack: float = Field(gt=0, description="starting stack in chips")
+    stack: float | None = Field(None, gt=0, description="starting stack in chips; None = unknown (iPoker only)")
     stats: PlayerStats | None = None
 
 
@@ -112,6 +114,9 @@ class GameState(BaseModel):
     def _blinds(self):
         if self.small_blind > self.big_blind:
             raise ValueError("small_blind > big_blind")
+        if self.site != "IPN" and any(p.stack is None for p in self.players):
+            raise ValueError("every player needs a stack; only iPoker (site 'IPN') allows unknown stacks, because the "
+                             "models were trained without iPoker stacks")
         return self
 
 
@@ -121,14 +126,21 @@ class Decision(BaseModel):
     street: str
     to_call: float
     action: Literal["fold", "check", "call", "bet", "raise"]
-    amount: float | None                          # bet/raise TO this many chips (call: chips put in)
+    amount: float | None                          # bet/raise TO this many chips (call: chips put in); None = all-in with an unknown stack
     size_bucket: str | None
     action_probs: dict[str, float]
-    sizes: list[dict]                             # bucket, probability, representative raise-to amount
+    sizes: list[dict]                             # bucket, probability, representative raise-to amount (all-in: None if the stack is unknown)
     legal: dict
     used_cards: bool
     models: dict[str, str]
     reasons: list[dict]
+
+
+UNKNOWN_STACK = 1e9     # replay stand-in for an unknown stack (training replayed iPoker with inf; features NaN them)
+
+
+def _stacks(s: "GameState") -> list[float]:
+    return [UNKNOWN_STACK * s.big_blind if p.stack is None else p.stack for p in s.players]
 
 
 class Predictor:
@@ -188,7 +200,7 @@ class Predictor:
         st = NoLimitTexasHoldem.create_state(
             (Automation.ANTE_POSTING, Automation.BET_COLLECTION, Automation.BLIND_OR_STRADDLE_POSTING,
              Automation.CARD_BURNING, Automation.HAND_KILLING, Automation.CHIPS_PUSHING, Automation.CHIPS_PULLING),
-            True, s.ante, blinds, s.big_blind, [p.stack for p in s.players], n)
+            True, s.ante, blinds, s.big_blind, _stacks(s), n)
         acts = [a.split("#")[0].strip() for a in s.actions]
         given = {int(a.split()[2][1:]) for a in acts if a.startswith("d dh")}
         deals = [f"d dh p{i + 1} ????" for i in range(n) if i + 1 not in given]
@@ -242,7 +254,7 @@ class Predictor:
     def features(self, s: GameState):
         st, full, i = self._replay(s)
         acts = full + [f"p{i + 1} cc"]                  # dummy action: replay emits the state BEFORE it
-        rows = replay_hand(acts, [p.stack for p in s.players],
+        rows = replay_hand(acts, _stacks(s),
                            [s.small_blind, s.big_blind] + [0] * (len(s.players) - 2),
                            [s.ante] * len(s.players), hand_id="api")
         row = dict(rows[-1])
@@ -277,6 +289,7 @@ class Predictor:
         can_raise = st.can_complete_bet_or_raise_to()
         lo = float(st.min_completion_betting_or_raising_to_amount) if can_raise else None
         hi = float(st.max_completion_betting_or_raising_to_amount) if can_raise else None
+        stack_known = s.players[i].stack is not None
         traj_key = "traj_preflop" if pre else "traj"
         traj = self._traj(traj_key) if s.hero_cards else None
         used_cards = bool(pre and s.hero_cards)            # preflop card sizes (CardSizer)
@@ -333,7 +346,11 @@ class Predictor:
             amounts = {}
             for k in np.flatnonzero(q > 0):
                 amounts[k] = self._amount(k, level, pot, to_call, float(st.bets[i]), lo, hi)
-            if lo == hi:                                # only an all-in raise is possible
+            if not stack_known:                         # unknown stack: all-in has no amount, nothing above is capped
+                hi = None
+                if ALLIN in amounts:
+                    amounts[ALLIN] = None
+            elif lo == hi:                                # only an all-in raise is possible
                 q = np.zeros_like(q)
                 q[ALLIN] = 1.0
                 amounts = {ALLIN: hi}
@@ -345,7 +362,7 @@ class Predictor:
         a = int(rng.choice(3, p=p)) if mode == "sample" else int(np.argmax(p))
         amount, bucket = None, None
         if a == 1 and facing:
-            amount = min(to_call, float(st.stacks[i]))
+            amount = min(to_call, float(st.stacks[i])) if stack_known else to_call
         if a == 2:
             ks = np.array([SIZE_CLASSES.index(z["bucket"]) for z in sizes])
             w = np.array([z["prob"] for z in sizes])
