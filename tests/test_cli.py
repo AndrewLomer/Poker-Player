@@ -24,7 +24,7 @@ def test_play_session(monkeypatch, capsys):
     assert main(["play", "--reasons", "0"]) == 0
     out = capsys.readouterr().out
     assert "street complete" in out and "error: 'p2 cc': nobody is to act" in out
-    assert "hand-strength tilt" in out and "added: p2 " in out
+    assert "card size head" in out and "added: p2 " in out
 
 
 def test_bad_options_fail_cleanly(capsys):

@@ -6,7 +6,7 @@ meta.json (features_v4 columns, plus the 8 hero sizing columns for the size mode
     SizeModel      models/sizing_v2     P(size bucket | x, bet/raise)                        LightGBM
     CardSizer      models/sizing_cards_v1  P(size bucket | hand class, x), preflop           tilt of SizeModel
     PostCardSizer  models/sizing_cards_post_v1  P(size bucket | hand strength, x), postflop  tilt, no rescale
-    TrajModel      models/traj_v8_all   P(fold, call/check, raise | hole cards, x), all streets  latent-card torch net
+    TrajModel      models/traj_v9_sizes   P(fold, call/check, raise | hole cards, x), all streets  latent-card torch net
 
 CardSizer (the preflop card fix): two LightGBM models fit on SHOWN preflop raises, with and without the hand
 class, give a tilt r(k, c, x) = P_cards(k | c, x, shown) / P_public(k | x, shown). Selection that depends on the
@@ -210,12 +210,12 @@ class PostCardSizer:
 
 
 class TrajModel:
-    """Latent-card whole-hand policy (models/traj_v8_all, scripts/train_traj.py): pi(fold, check/call, bet/raise | hero's
+    """Latent-card whole-hand policy (models/traj_v9_sizes, scripts/train_traj.py): pi(fold, check/call, bet/raise | hero's
     cards, x) on every street. With --main-offset fits the main model's log probabilities are a fixed logit offset, so
     the main model is needed too. Trained on all six sites; on PS/FTP/IPN, where showdown losers' cards are often
     hidden, with the showdown-outcome likelihood (train_traj.py --showdown)."""
 
-    def __init__(self, path="models/traj_v8_all", main: MainModel | None = None, device: str | None = None):
+    def __init__(self, path="models/traj_v9_sizes", main: MainModel | None = None, device: str | None = None):
         import torch
 
         from poker_player.nets import Prep

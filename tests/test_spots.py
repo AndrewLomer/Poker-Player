@@ -4,7 +4,7 @@ The log-loss metrics cannot catch some failures. traj_v4 scored well but let AA 
 the data barely pin down how often strong hands fold. These tests pin that and similar behaviour down, on
 every site the API accepts, in a 100NL 6-max table of unknown players (100 bb stacks).
 
-Bounds leave room around the current model (traj_v8_all; values measured 2026-12-08 in brackets, worst site)
+Bounds leave room around the current model (traj_v9_sizes; values measured 2026-12-08 in brackets, worst site)
 while still failing on the kinds of error seen before (v4: AA vs a 3-bet folds 23-43%; v6: 15%; v5_mono: the river
 nut straight folds 6-15% to a bet). Before traj_v8_all the card model never saw FTP/IPN/PS, and IPN was usually
 the worst site.
@@ -60,17 +60,17 @@ def probs(P, spot, hand, site):
 @pytest.mark.parametrize("site", SITES)
 def test_premiums_rarely_fold_preflop(P, site):
     for spot in ["UTG open", "CO open", "BB vs BTN open"]:
-        assert probs(P, spot, "AA", site)["fold"] < 0.02, spot           # [0.004]
+        assert probs(P, spot, "AA", site)["fold"] < 0.02, spot           # [0.003]
     assert probs(P, "BTN vs CO open", "AA", site)["fold"] < 0.03          # [0.006]
-    assert probs(P, "CO vs 3-bet", "AA", site)["fold"] < 0.10             # [0.022]
-    assert probs(P, "CO vs 3-bet", "KK", site)["fold"] < 0.15             # [0.040]
-    assert probs(P, "UTG open", "AKo", site)["fold"] < 0.12               # [0.025]
+    assert probs(P, "CO vs 3-bet", "AA", site)["fold"] < 0.10             # [0.019]
+    assert probs(P, "CO vs 3-bet", "KK", site)["fold"] < 0.15             # [0.035]
+    assert probs(P, "UTG open", "AKo", site)["fold"] < 0.12               # [0.023]
 
 
 @pytest.mark.parametrize("site", SITES)
 def test_trash_folds_preflop(P, site):
     for spot in ["UTG open", "CO open", "BTN vs CO open"]:
-        assert probs(P, spot, "72o", site)["fold"] > 0.80, spot            # [0.972]
+        assert probs(P, spot, "72o", site)["fold"] > 0.80, spot            # [0.971]
 
 
 @pytest.mark.parametrize("site", SITES)
@@ -87,8 +87,8 @@ def test_preflop_folds_monotone_in_hand_strength(P, site):
 
 @pytest.mark.parametrize("site", SITES)
 def test_flop_defence_follows_hand_strength(P, site):
-    assert probs(P, "flop vs c-bet", "set", site)["fold"] < 0.06          # [0.005]
-    assert probs(P, "flop vs c-bet", "AK", site)["fold"] < 0.15           # [0.03]
+    assert probs(P, "flop vs c-bet", "set", site)["fold"] < 0.06          # [0.003]
+    assert probs(P, "flop vs c-bet", "AK", site)["fold"] < 0.15           # [0.027]
     assert probs(P, "flop vs c-bet", "air", site)["fold"] > 0.65          # [0.87]
 
 
@@ -97,10 +97,10 @@ def test_river_value_bets_and_folds(P, site):
     checked = {h: probs(P, "river checked to", h, site) for h in ["nuts", "set", "AK", "air", "33"]}
     assert all(p["fold"] == 0.0 for p in checked.values())               # never fold when checking is free
     assert checked["nuts"]["raise"] > 0.90 and checked["set"]["raise"] > 0.90   # [0.97]
-    assert checked["AK"]["raise"] > checked["air"]["raise"] + 0.3         # [gap 0.53]
+    assert checked["AK"]["raise"] > checked["air"]["raise"] + 0.3         # [gap 0.49]
     assert checked["33"]["raise"] < 0.25                                  # [0.12]
     facing = {h: probs(P, "river vs bet", h, site) for h in ["nuts", "air", "33"]}
-    assert facing["air"]["fold"] > 0.85                                   # [0.93]
+    assert facing["air"]["fold"] > 0.85                                   # [0.94]
     assert facing["33"]["fold"] > 0.50                                    # [0.54]
 
 
@@ -110,6 +110,6 @@ def test_strong_river_hands_rarely_fold(P, site):
     """Facing a river bet the nut straight and a set almost never fold, and stronger made hands fold no more often than
     weaker ones (river monotonicity penalty since traj_v7_river; v5_mono folded the nuts 6-15%)."""
     f = {h: probs(P, "river vs bet", h, site)["fold"] for h in ["nuts", "set", "AK"]}
-    assert f["nuts"] < 0.05                                               # [0.008]
-    assert f["set"] < 0.08                                                # [0.018]
+    assert f["nuts"] < 0.05                                               # [0.007]
+    assert f["set"] < 0.08                                                # [0.014]
     assert f["nuts"] <= f["set"] <= f["AK"]

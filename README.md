@@ -9,7 +9,7 @@ public cash data is far easier to get.
 ```bash
 conda env create -f environment.yml
 conda activate poker
-python scripts/download_models.py   # trained models (~100 MB) from the models-v3 GitHub release into models/
+python scripts/download_models.py   # trained models (~100 MB) from the models-v4 GitHub release into models/
 pytest
 ```
 
@@ -446,6 +446,10 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
   vs sizing_v2 -0.09 to -0.20% per site, river -0.30 to -0.74%. API eval with hero cards (reports/eval/api_v9,
   scripts/eval_api.py --traj): card size loss 0.891 vs 0.913 with CardSizer/PostCardSizer, better on every site
   (FTP 1.000 -> 0.968, ABS 0.933 -> 0.902); card action loss 0.511 -> 0.510. Spot tests 36/36. Size effect in spots
-  is mild (river checked to on PS: nut straight mean bet 10.9, 33 8.7). Not yet the API default (needs a models-v4
-  release); Predictor uses the size head whenever the card model has one.
+  is mild (river checked to on PS: nut straight mean bet 10.9, 33 8.7). Predictor uses the size head whenever the card
+  model has one.
+- API on traj_v9_sizes (2026-12-08): actions and sizes with hero cards on every street (CardSizer / PostCardSizer only
+  as fallback for card models without a size head). Models release models-v4 (dist/poker-player-models-v4.tar.gz =
+  v3 files with traj_v9_sizes instead of traj_v8_all; download_models.py checked from the local archive in a clean
+  copy: 92 tests pass). Spot brackets re-measured (all within 0.005 of v8_all, AK-air river bet gap 0.53 -> 0.49).
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).
