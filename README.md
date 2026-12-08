@@ -452,4 +452,7 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
   as fallback for card models without a size head). Models release models-v4 (dist/poker-player-models-v4.tar.gz =
   v3 files with traj_v9_sizes instead of traj_v8_all; download_models.py checked from the local archive in a clean
   copy: 92 tests pass). Spot brackets re-measured (all within 0.005 of v8_all, AK-air river bet gap 0.53 -> 0.49).
+- Disk cleanup (2026-12-08, ~86 GB): deleted data/processed/traj_all (= traj_all2 minus size fields), traj_full,
+  traj_abs_full / traj_abs_hide, models/syn_*, dist v1-v3 archives (still on the GitHub releases). To re-run the
+  synthetic check, rebuild the ABS sets with build_traj_data.py (--synthetic-hide for the hidden one) and retrain.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

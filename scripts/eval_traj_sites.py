@@ -28,7 +28,7 @@ from train_traj import Split, evaluate  # noqa: E402
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", nargs="+", required=True, help="NAME=path ...")
-    ap.add_argument("--data", default="data/processed/traj_all")
+    ap.add_argument("--data", default="data/processed/traj_all2")
     ap.add_argument("--split", default="test")
     ap.add_argument("--n", type=int, default=150_000, help="trajectories per site")
     ap.add_argument("--seed", type=int, default=0)
