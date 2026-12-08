@@ -471,4 +471,15 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
   acc 71.3%; size loss 0.898 (sizing_v2 0.898) on 7,425 raises; joint 0.817. IPN: 5,875 decisions, action 0.625, size
   0.910, joint 0.810, 0 rejected (others 15-66 per site, also before: not counted then). With hero cards (shown
   hands, biased): card size loss 0.975 vs 0.994 public; IPN 1.084 vs 1.113.
+- Neural main model (2026-12-08; poker_player/seqnet.py, scripts/build_seq_tokens.py, scripts/train_seq.py): MLP over
+  features_v4 plus a 2-layer transformer over the last 24 action tokens (position, action, street, hero, log raise-to,
+  chips added / pot), tokens aligned row-for-row with features_v4 (labels checked). Test, all 3,979,206 rows, vs main
+  LightGBM 0.62284: A no tokens 30M rows +0.341%; B tokens 30M +0.163%; B2 tokens 100M rows (1 epoch, 24 min)
+  0.62182, -0.163% +- 0.013% (turn -0.40%, river -0.46%, preflop -0.10%, every site better, IPN least -0.07%);
+  C2 main model as offset + learned residual, trained on rows 30M-100M: -0.035%. Lesson: an offset from the main model
+  must not be trained on the main model's own training rows (C on rows 0-30M looked like -0.009% only because the
+  offset was overconfident there: train 0.606 vs val 0.621). B2 was still improving (val 0.6202 at end, flat over the
+  last 3k steps); more epochs / a bigger net are untried. Not in the API yet (would need export + a models release).
+  Heavy jobs: scripts/watch_mem.sh <cmd> kills the process group when MemAvailable < 2 GB (WSL crashed once mid-run;
+  the train.mainlp.f16 cache was truncated to whole 2M-row blocks and resumed).
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).
