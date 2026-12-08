@@ -6,7 +6,8 @@ with the same tendencies as the real players they imitate?
     python scripts/simulate.py --profiles none --out reports/sim/ps_100nl     # every seat the same blank model player
 
 How it plays: poker_player/sim.py (real cards, the API with hero cards on every decision, stats fed back after each
-hand, stacks topped up to --stack-bb every hand).
+hand). Stacks (--stacks): 'real' (default with profiles) gives each profile, every hand, a stack drawn from that
+player's own real starting stacks; 'fixed' gives everyone --stack-bb every hand.
 
 Players (--profiles, task 10.2): by default every seat is taken by a real player's profile from
 data/processed/profiles_v1/<site>_<stakes>_<players>max (scripts/build_profiles.py): their real stats as the start of
@@ -15,8 +16,7 @@ real VPIP, whether each kind of player plays to its stats. --profiles none: blan
 run; the first --burn-in hands of each table are left out of the metrics.
 
 Real reference: hands from data/processed/decisions_v2 for the same site x stakes with the same number of players dealt
-(--real-files files sampled; for PS/FTP also the same table size). Real stacks vary (median ~100 bb, many short), the
-simulation's do not; real rows include every player type, the simulation has one model.
+(--real-files files sampled; for PS/FTP also the same table size).
 
 Writes to --out: report.md, summary.json, decisions.parquet (simulated decision rows, as decisions_v2), hands.phhs (all
 simulated hands, hole cards shown), hands.parquet (per hand: players, cards, actions, chips won).
@@ -106,6 +106,8 @@ def main() -> None:
     ap.add_argument("--players", type=int, default=6)
     ap.add_argument("--hands", type=int, default=100_000)
     ap.add_argument("--tables", type=int, default=128, help="tables played at once (batch size per step)")
+    ap.add_argument("--stacks", choices=["real", "fixed"], default=None,
+                    help="real: each profile's own real stacks (default with profiles); fixed: --stack-bb")
     ap.add_argument("--stack-bb", type=float, default=100)
     ap.add_argument("--profiles", default="auto",
                     help="profiles_v1 folder, 'auto' (the one for --site/--stakes/--players) or 'none'")
@@ -123,6 +125,8 @@ def main() -> None:
         if not (ROOT / a.profiles).exists():
             raise SystemExit(f"no {a.profiles}: run scripts/build_profiles.py or pass --profiles none")
     prof = None if a.profiles == "none" else Profiles(ROOT / a.profiles)
+    if a.stacks is None:
+        a.stacks = "real" if prof is not None and prof.stacks else "fixed"
     if a.burn_in is None:
         a.burn_in = 100 if prof is None else 0
     out = ROOT / a.out
@@ -139,7 +143,7 @@ def main() -> None:
 
     with open(out / "hands.phhs", "w") as f:
         for h, r in simulate(P, a.site, a.stakes, a.players, a.hands, a.tables, a.stack_bb, a.seed,
-                                profiles=prof, on_step=progress):
+                                profiles=prof, real_stacks=a.stacks == "real", on_step=progress):
             hands.append(h)
             rows += r
             f.write(phh(h, a.site, a.stakes, len(hands)) + "\n")
@@ -172,11 +176,21 @@ def main() -> None:
     players_txt = (f"Players: {seats:,} real-player profiles from {a.profiles} (real stats as their starting history, "
                    f"real session lengths)." if prof is not None else "Players: blank model players (no history at "
                    "the start), the same ones for the whole run.")
+    if a.stacks == "real":
+        sim_st = np.concatenate([np.array(h["stacks"]) / h["bb"] for h in used_hands])
+        real_st = pd.read_parquet(ROOT / a.profiles / "stacks.parquet")["stack_bb"].to_numpy()
+        q = (5, 25, 50, 75, 95)
+        stack_txt = (f"Stacks: each profile's own real starting stacks, drawn every hand. Stack bb p5/p25/p50/p75/p95: "
+                     f"sim {'/'.join(f'{np.percentile(sim_st, k):.0f}' for k in q)}, real "
+                     f"{'/'.join(f'{np.percentile(real_st, k):.0f}' for k in q)}.")
+    else:
+        stack_txt = f"Stacks: {a.stack_bb:g} bb for everyone every hand (real stacks vary)."
     lines = [f"# Simulation: {a.site} {a.stakes}, {a.players} model players per table", "", players_txt, "",
-             f"{len(hands):,} hands on {a.tables} tables ({len(rows):,} decisions, {sim_min:.0f} min), stacks "
-             f"{a.stack_bb:g} bb every hand, seed {a.seed}. Metrics on {sim['hands']:,} hands (first {a.burn_in} "
+             stack_txt, "",
+             f"{len(hands):,} hands on {a.tables} tables ({len(rows):,} decisions, {sim_min:.0f} min), seed "
+             f"{a.seed}. Metrics on {sim['hands']:,} hands (first {a.burn_in} "
              f"per table left out). Real: {real['hands']:,} hands with {a.players} players dealt from "
-             f"{a.real_files} sampled decisions_v2 files (real stacks vary). Raises the table could not play (made calls): "
+             f"{a.real_files} sampled decisions_v2 files. Raises the table could not play (made calls): "
              f"{mism}. Built by scripts/simulate.py.", "",
              "Stats are pooled over player-hands (made / opportunities), as the population values in training.", "",
              "## Largest relative gaps", "", "```", big.to_string(float_format=fmt), "```", "",

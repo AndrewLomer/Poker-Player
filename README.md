@@ -26,7 +26,7 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 100 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 101 tests should pass (API tests skip without models/).
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -529,4 +529,17 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
   Extremes are compressed (loose players play tighter than their real stats, AF lower in every group; part of that is
   regression to the mean from grouping on noisy real rates, and the model sees stats shrunk to the population).
   Remaining gaps: showdowns (WTSD 25% vs 31%), all-ins, limps / min-opens of the loosest players.
+- Real stacks in the simulator (2026-12-08; build_profiles.py also writes stacks.parquet = every real player's
+  starting stack in bb at full tables, PS 100NL 6-max p5/p50/p95 20/101/220 bb; simulate.py --stacks real is the default
+  with profiles, --stacks fixed = --stack-bb for all). Each hand a profile's stack is drawn from that player's own
+  real stacks (short-stackers stay short; within a session stacks do not carry over). Needed exact chips: pokerkit with
+  floats left an all-in player 3.6e-15 behind (31.55 stack) and kept them in the betting; the simulator's table and
+  the API's replay now use Decimal amounts (predict._dec; API features re-checked equal to training on 3,000 hands,
+  same 2 errors as before on one odd real hand). 100k hands (reports/sim/ps_100nl_stacks, 38 min, 0 mismatches,
+  saved hands replay in pokerkit): every metric within 13% of real. Sim vs real (profiles with 100 bb in brackets):
+  all-in share 5.4% vs 4.9 (2.1), showdown 17.1% vs 18.4 (13.8), WTSD 29.6 vs 30.8 (25.4), flops 51% vs 53 (49), limp
+  9.8 vs 10.7 (8.4), min-open 8.8 vs 10.0 (7.4), VPIP 26.2 vs 26.4, PFR 14.5 vs 14.3, 3-bet 4.9 vs 5.2, fold to 3-bet
+  49.4 vs 48.8, c-bet 65.1 vs 64.8, AF 2.27 vs 2.19. Largest gaps left: postflop raise size 2.70x vs 3.10x, preflop
+  raises when unopened 15.0% vs 13.5%, loosest profiles still play tighter (VPIP 52% vs 61%), AF lower than the
+  profiles' in every VPIP group.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

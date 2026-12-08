@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import json
 import re
+from decimal import Decimal
 from functools import cached_property
 from typing import Literal
 
@@ -142,6 +143,13 @@ class Decision(BaseModel):
 UNKNOWN_STACK = 1e9     # replay stand-in for an unknown stack (training replayed iPoker with inf; features NaN them)
 
 
+def _dec(v) -> Decimal:
+    """Exact chip amount for pokerkit. Floats drift (in the simulator's table an all-in for 31.55 left 3.6e-15
+    behind and the player stayed in the betting); Decimals of the written amounts add up exactly, so the API and the
+    simulator's table always agree on who is to act."""
+    return Decimal(repr(float(v)))
+
+
 def _stacks(s: "GameState") -> list[float]:
     return [UNKNOWN_STACK * s.big_blind if p.stack is None else p.stack for p in s.players]
 
@@ -207,11 +215,11 @@ class Predictor:
         from pokerkit import Automation, NoLimitTexasHoldem
 
         n = len(s.players)
-        blinds = [s.small_blind, s.big_blind] + [0] * (n - 2)
+        blinds = [_dec(s.small_blind), _dec(s.big_blind)] + [0] * (n - 2)
         st = NoLimitTexasHoldem.create_state(
             (Automation.ANTE_POSTING, Automation.BET_COLLECTION, Automation.BLIND_OR_STRADDLE_POSTING,
              Automation.CARD_BURNING, Automation.HAND_KILLING, Automation.CHIPS_PUSHING, Automation.CHIPS_PULLING),
-            True, s.ante, blinds, s.big_blind, _stacks(s), n)
+            True, _dec(s.ante), blinds, _dec(s.big_blind), [_dec(v) for v in _stacks(s)], n)
         acts = [a.split("#")[0].strip() for a in s.actions]
         given = {int(a.split()[2][1:]) for a in acts if a.startswith("d dh")}
         deals = [f"d dh p{i + 1} ????" for i in range(n) if i + 1 not in given]
@@ -234,13 +242,7 @@ class Predictor:
                 elif p[1] == "cc":
                     st.check_or_call()
                 else:
-                    amt = float(p[2])
-                    if st.can_complete_bet_or_raise_to():  # float rounding in stacks (e.g. 25.549999 vs 25.55)
-                        lo_, hi_ = (float(st.min_completion_betting_or_raising_to_amount),
-                                    float(st.max_completion_betting_or_raising_to_amount))
-                        tol = 1e-6 * max(1.0, hi_)
-                        amt = hi_ if 0 < amt - hi_ < tol else lo_ if 0 < lo_ - amt < tol else amt
-                    st.complete_bet_or_raise_to(amt)
+                    st.complete_bet_or_raise_to(_dec(p[2]))
         except ValueError:
             raise
         except Exception as e:  # pokerkit raises ValueError mostly; normalize the rest

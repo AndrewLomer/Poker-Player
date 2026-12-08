@@ -42,7 +42,7 @@ def test_simulated_hands_are_complete_and_zero_sum(tmp_path):
     for hh in loaded:                                                             # load_all order is not file order
         h = hands[hh.hand - 1]
         *_, last = hh
-        assert np.allclose([float(v) - h["stack"] for v in last.stacks], h["net"])
+        assert np.allclose([float(v) - s for v, s in zip(last.stacks, h["stacks"])], h["net"])
     # histories accumulate from the hands played
     dec = pd.DataFrame([r for _, rows in out for r in rows])
     hist = History(P.population["by_site_stakes"]["PS|100NLH"])
@@ -64,12 +64,14 @@ def test_profiles_seat_real_players_and_rotate(tmp_path):
                        "weight": [1, 1]})
     df.to_parquet(tmp_path / "profiles.parquet")
     np.save(tmp_path / "sessions.npy", np.array([2]))
+    pd.DataFrame({"player": ["nit", "nit", "fish"], "stack_bb": np.array([100, 120, 25], np.float32)}).to_parquet(
+        tmp_path / "stacks.parquet")
     prof = Profiles(tmp_path)
     pop = {"vpip": 0.3, "pfr": 0.2, "threebet": 0.05, "limp": 0.1, "fold_to_3bet": 0.5, "cbet": 0.6, "af": 2.0,
            "open_mult": 3.0, "open_min_rate": 0.1, "reraise_mult": 3.0, "bet_frac": 0.6, "postflop_raise_mult": 3.0,
            "allin_rate": 0.05}
     hist = History(pop)
-    t = Table(0, 6, "PS", "100NLH", 100, np.random.default_rng(0), hist, prof)
+    t = Table(0, 6, "PS", "100NLH", 100, np.random.default_rng(0), hist, prof, real_stacks=True)
     assert all(j in (0, 1) for j in t.profile) and len(set(t.names)) == 6
     for name, j in zip(t.names, t.profile):
         s = hist.stats(name)
@@ -78,6 +80,9 @@ def test_profiles_seat_real_players_and_rotate(tmp_path):
             assert (s["vpip"] < 0.2) == (j == 0)
     first = list(t.names)
     t.start_hand()
+    for j, v in zip(t.order_profile, t.stacks):                              # each player's own real stacks
+        assert v in ((100.0, 120.0), (25.0,))[j]
+    assert list(t.st.stacks) == [v - b for v, b in zip(t.stacks, [0.5, 1] + [0] * 4)]
     t.start_hand()                                                             # session length 2: everyone leaves
     t.start_hand()
     assert not set(t.names) & set(first) and t.joined == 12

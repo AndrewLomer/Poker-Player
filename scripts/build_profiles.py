@@ -9,8 +9,11 @@ For one site x stakes folder:
     table size, num_players == --players). A seat at such a table is filled by a player with probability ~ weight.
   * session lengths: runs of consecutive recorded hands of one table that a player is dealt into (raw .phhs
     `table` / `players` lines, files in numeric order), at the same kind of tables.
+  * starting stacks: each player's stack (in big blinds, raw `starting_stacks`) in every such hand, so the simulator
+    can give a profile the stacks that player really played with (sites without stacks, iPoker: none are written).
 
-Writes data/processed/profiles_v1/<site>_<stakes>_<players>max/{profiles.parquet, sessions.npy, summary.json}.
+Writes data/processed/profiles_v1/<site>_<stakes>_<players>max/{profiles.parquet, sessions.npy, stacks.parquet,
+summary.json}.
 """
 
 from __future__ import annotations
@@ -56,12 +59,17 @@ def counts(path: str, n: int, seat_sites: bool) -> pd.DataFrame:
     return a.join(z, how="outer").fillna(0)
 
 
-def raw_hands(path: str, n: int, seat_sites: bool) -> list[tuple[str, list[str]]]:
-    """(table, players) of each full-table hand of one raw file, in file order."""
-    out, table, players, seats = [], None, None, None
+def raw_hands(path: str, n: int, seat_sites: bool) -> list[tuple[str, list[str], list[float]]]:
+    """(table, players, starting stacks in bb) of each full-table hand of one raw file, in file order."""
+    inf = float("inf")  # noqa: F841 (iPoker writes inf stacks; used by eval below)
+    out, table, players, seats, blinds, stacks = [], None, None, None, None, None
     for line in open(path, encoding="utf-8", errors="replace"):
         if line.startswith("["):
-            table = players = seats = None
+            table = players = seats = blinds = stacks = None
+        elif line.startswith("blinds_or_straddles = "):
+            blinds = eval(line.split("=", 1)[1])  # noqa: S307 (number lists from our own data)
+        elif line.startswith("starting_stacks = "):
+            stacks = eval(line.split("=", 1)[1])  # noqa: S307
         elif line.startswith("table = "):
             table = line.split("=", 1)[1].strip().strip("'")
         elif line.startswith("seat_count = "):
@@ -70,7 +78,8 @@ def raw_hands(path: str, n: int, seat_sites: bool) -> list[tuple[str, list[str]]
             players = eval(line.split("=", 1)[1])  # noqa: S307 (a list literal of strings from our own data)
         if table and players is not None and (seats is not None or not seat_sites):
             if len(players) == n and (not seat_sites or seats == n):
-                out.append((table, players))
+                bb = max(blinds) if blinds else 0
+                out.append((table, players, [v / bb if bb > 0 else np.nan for v in stacks]))
             table = players = None
     return out
 
@@ -78,7 +87,7 @@ def raw_hands(path: str, n: int, seat_sites: bool) -> list[tuple[str, list[str]]
 def sessions(hands: list[tuple[str, list[str]]]) -> np.ndarray:
     """Lengths of runs of consecutive hands of a table that each player is in."""
     by_table: dict[str, list[list[str]]] = {}
-    for t, ps in hands:
+    for t, ps, _ in hands:
         by_table.setdefault(t, []).append(ps)
     lengths = []
     for seq in by_table.values():
@@ -117,12 +126,18 @@ def main() -> None:
                            chunksize=8))
     prof = pd.concat(parts).groupby(level=0).sum()
     prof = prof[prof["hands"] > 0]
-    sess = sessions([h for r in raws for h in r])
+    hands = [h for r in raws for h in r]
+    sess = sessions(hands)
+    st = pd.DataFrame({"player": [p for _, ps, _ in hands for p in ps],
+                       "stack_bb": np.array([v for *_, sv in hands for v in sv], dtype=np.float32)})
+    st = st[np.isfinite(st["stack_bb"]) & (st["stack_bb"] > 0)]
 
     out = ROOT / f"data/processed/profiles_v1/{a.site}_{a.stakes}_{a.players}max"
     out.mkdir(parents=True, exist_ok=True)
     prof.reset_index(names="player").to_parquet(out / "profiles.parquet")
     np.save(out / "sessions.npy", sess)
+    if len(st):
+        st.to_parquet(out / "stacks.parquet")
     w = prof["weight"]
     seated = prof[w > 0]
     summary = {
@@ -132,6 +147,9 @@ def main() -> None:
             np.repeat(seated["hands"].to_numpy(), seated["weight"].to_numpy().astype(int)), q)) for q in (10, 50, 90)],
         "sessions": int(len(sess)), "session hands mean / p50 / p90": [
             float(sess.mean()), float(np.median(sess)), float(np.percentile(sess, 90))],
+        "player-hands with a stack": int(len(st)),
+        "stack bb p5/p25/p50/p75/p95": [float(np.percentile(st["stack_bb"], q)) for q in (5, 25, 50, 75, 95)]
+        if len(st) else None,
         "minutes": round((time.time() - t0) / 60, 1),
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=1))

@@ -90,6 +90,11 @@ def test_no_fold_without_a_bet_and_heads_up_order(predictor):
     (dict(players=[{"stack": 100}] * 2, actions=["p2 cc", "p1 cc"]), "nobody is to act"),
     (dict(actions=["p3 f", "p4 f", "p5 f", "p6 f", "p1 cc", "p2 cc", "d db AhKd2c"], hero_cards="AhQs"),
      "already on the board"),
+    # exact chips: the all-in for 31.55 leaves 0 and the hand waits for the showdown (the simulator's float table
+    # once left 3.6e-15 behind, kept p2 in the betting and dealt this turn)
+    (dict(players=[{"stack": v} for v in (52.7, 31.55, 32.5, 101, 96, 219.3)],
+          actions=["p3 f", "p4 cbr 3", "p5 cc", "p6 f", "p1 f", "p2 cc", "d db Qh6d7d", "p2 cc", "p4 cbr 6.65", "p5 f",
+                   "p2 cbr 28.55", "p4 cc", "d db Kd"]), "No board dealing is pending"),
 ])
 def test_illegal_states_rejected(predictor, kw, msg):
     with pytest.raises(ValueError, match=msg):
