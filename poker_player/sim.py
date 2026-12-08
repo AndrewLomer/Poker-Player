@@ -9,8 +9,13 @@ real hole cards, and the acting player's decision is drawn (mode "sample") from 
 card models (traj_v9_sizes) choose actions and sizes on every street. pokerkit plays the hand out (board, all-in
 run-outs, showdown, pot). After each hand, the players' tendency stats (VPIP, PFR, ... and the sizing stats) are
 updated from that hand with the training pipeline's own code (replay_hand -> hand_events / size_events), shrunk toward
-the site x stakes population exactly as in training, and passed to the model on their next hands. Players start with
-no history (hands_seen 0), as new players do in the data.
+the site x stakes population exactly as in training, and passed to the model on their next hands. Without profiles,
+players start with no history (hands_seen 0), as new players do in the data, and stay for the whole run.
+
+With profiles (Profiles, from scripts/build_profiles.py; task 10.2), every seat is taken by a real player's profile:
+drawn with probability ~ that player's hands at such tables, their history seeded with their real event counts times
+u ~ U(0, 1) (their stats at a random moment of their timeline, hands_seen included), and they leave after a session
+length drawn from the real sessions, when a new profile takes the seat. The table is then a real mix of player types.
 
 All tables advance together: every step, each table with a player to act contributes one state to one
 Predictor.predict_batch call (~3 ms per decision instead of ~30 ms one at a time).
@@ -21,6 +26,7 @@ table_stats(decision rows) computes the comparison metrics; the same function is
 from __future__ import annotations
 
 import warnings
+from pathlib import Path
 from typing import Iterator
 
 import numpy as np
@@ -63,6 +69,10 @@ class History:
         out.update(hands_seen=float(E["hands"]), opens_seen=float(Z["n_open"]), bets_seen=float(Z["n_bet"]))
         return out
 
+    def seed(self, name: str, ev: np.ndarray, sz: np.ndarray) -> None:
+        """Start a player with earlier (real) event counts."""
+        self.ev[name], self.sz[name] = np.array(ev, float), np.array(sz, float)
+
     def update(self, dec: pd.DataFrame) -> None:
         """Add finished hands' decision rows (STAT_ROW_COLS) to the counts."""
         if dec.empty:
@@ -76,24 +86,65 @@ class History:
                 table[name] = table.get(name, np.zeros(len(cols))) + row
 
 
+class Profiles:
+    """Real players' summed event counts (profiles.parquet) and session lengths (sessions.npy)."""
+
+    def __init__(self, path: str | Path):
+        path = Path(path)
+        df = pd.read_parquet(path / "profiles.parquet")
+        df = df[df["weight"] > 0].reset_index(drop=True)
+        self.player = df["player"].to_numpy()
+        self.ev = df[EVENT_COLS].to_numpy(float)
+        self.sz = df[SIZE_EVENT_COLS].to_numpy(float)
+        self.p = df["weight"].to_numpy(float) / df["weight"].sum()
+        self.sessions = np.load(path / "sessions.npy")
+
+    def draw(self, rng: np.random.Generator) -> tuple[int, float, int]:
+        """(profile index, fraction u of their history already played, session length in hands)."""
+        return int(rng.choice(len(self.p), p=self.p)), float(rng.random()), int(rng.choice(self.sessions))
+
+
 class Table:
-    def __init__(self, tid: int, n: int, site: str, stakes: str, stack_bb: float, rng: np.random.Generator):
+    def __init__(self, tid: int, n: int, site: str, stakes: str, stack_bb: float, rng: np.random.Generator,
+                 history: History | None = None, profiles: Profiles | None = None):
         self.tid, self.n, self.site, self.stakes, self.rng = tid, n, site, stakes, rng
         self.bb = stakes_big_blind(stakes)
         self.sb = self.bb / 2
         self.stack = stack_bb * self.bb
+        self.history, self.profiles = history, profiles
         self.names = [f"t{tid}p{k}" for k in range(n)]
+        self.profile = [-1] * n            # profile index per seat (-1: no profile)
+        self.left = [10 ** 9] * n          # hands left in the seat's session
+        self.joined = 0
+        if profiles is not None:
+            for k in range(n):
+                self._seat(k)
         self.button = int(rng.integers(n))
         self.hand_no = 0
         self.mismatches = 0
         self.st = None
 
+    def _seat(self, k: int) -> None:
+        """A new real-player profile takes seat k."""
+        j, u, length = self.profiles.draw(self.rng)
+        self.joined += 1
+        self.names[k] = f"t{self.tid}j{self.joined}"
+        self.profile[k], self.left[k] = j, length
+        self.history.seed(self.names[k], u * self.profiles.ev[j], u * self.profiles.sz[j])
+
     def start_hand(self) -> None:
         from pokerkit import Automation, NoLimitTexasHoldem
 
         n = self.n
+        if self.profiles is not None and self.hand_no > 0:
+            for k in range(n):
+                self.left[k] -= 1
+                if self.left[k] <= 0:
+                    self._seat(k)
         self.button = (self.button + 1) % n
-        self.order = [self.names[(self.button + 1 + k) % n] for k in range(n)]   # PHH order: SB first, button last
+        seats = [(self.button + 1 + k) % n for k in range(n)]                    # PHH order: SB first, button last
+        self.order = [self.names[k] for k in seats]
+        self.order_profile = [self.profile[k] for k in seats]
         deck = [DECK[j] for j in self.rng.permutation(52)]
         self.holes = [deck[2 * k] + deck[2 * k + 1] for k in range(n)]
         self.deck = deck[2 * n:]
@@ -156,7 +207,7 @@ class Table:
         if st.status:
             return None
         return {"table": self.tid, "hand_no": self.hand_no, "hand_id": f"t{self.tid}-{self.hand_no}",
-                "players": list(self.order), "holes": list(self.holes), "actions": list(self.actions),
+                "players": list(self.order), "profiles": list(self.order_profile), "holes": list(self.holes), "actions": list(self.actions),
                 "stack": self.stack, "bb": self.bb, "sb": self.sb, "mismatches": self.mismatches,
                 "net": [float(s) - self.stack for s in st.stacks]}
 
@@ -187,7 +238,7 @@ def phh(hand: dict, site: str, stakes: str, k: int) -> str:
 
 
 def simulate(P, site: str, stakes: str, n_players: int = 6, hands: int = 1000, tables: int = 32,
-             stack_bb: float = 100, seed: int = 0, pop: dict | None = None,
+             stack_bb: float = 100, seed: int = 0, pop: dict | None = None, profiles: Profiles | None = None,
              on_step=None) -> Iterator[tuple[dict, list[dict]]]:
     """Yield (hand record, decision rows) for `hands` hands in total, spread over `tables` tables."""
     warnings.filterwarnings("ignore", message="A card being dealt", category=UserWarning)
@@ -196,7 +247,8 @@ def simulate(P, site: str, stakes: str, n_players: int = 6, hands: int = 1000, t
         pop = P.population["by_site_stakes"].get(f"{site}|{stakes}", P.population["overall_median"])
     history = History(pop)
     per = [hands // tables + (t < hands % tables) for t in range(tables)]
-    T = [Table(t, n_players, site, stakes, stack_bb, np.random.default_rng([seed, t])) for t in range(tables)]
+    T = [Table(t, n_players, site, stakes, stack_bb, np.random.default_rng([seed, t]), history, profiles)
+         for t in range(tables)]
     live = [t for t, k in zip(T, per) if k > 0]
     for t in live:
         t.start_hand()

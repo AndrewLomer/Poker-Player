@@ -26,7 +26,7 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 99 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 100 tests should pass (API tests skip without models/).
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -506,12 +506,27 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
   number of players, same metric code), hands.phhs (PHH with hole cards and showdown 'sm' lines; loads in pokerkit
   and replays to the same chips), decisions/hands parquet (gitignored). Bug found on the way: amounts must be applied
   exactly as written (rounded), else float drift makes the table's and the API's replays disagree on legal raises.
-  `python scripts/simulate.py --site PS --stakes 100NLH --hands 100000 --out reports/sim/ps_100nl` (28 min):
+  `python scripts/simulate.py --profiles none --hands 100000 --out reports/sim/ps_100nl` (28 min, blank players):
   postflop action shares within ~1-5 pts of real on every street; PFR 15.8% vs 14.3%, 3-bet 5.4 vs 5.2, c-bet 67 vs 65,
   AF 2.37 vs 2.19, bet size 0.63 vs 0.60 pot. Off: far too few limps (2.2% vs 10.7%) and min-opens (3.0 vs 10.0%), so
   fewer flops (35% vs 53% of hands) and showdowns (9.8 vs 18.4%); fold to 3-bet 58% vs 49%; all-in share 1.9 vs 4.9%
   (real stacks vary, sim always 100 bb). Win rates by position are sensible (BTN +25, CO +20, HJ +14, UTG +8, SB -27,
   BB -41 bb/100). Cause of the passive-play gap: one model with average stats is not the real MIX of player types, and
   the stats feedback loop amplifies it: limp 6.7% in players' first 5 hands -> 2.1% after 300; fold to 3-bet 35% -> 58%;
-  the table drifts to a tight-reg style. Next: seat players with real players' stat profiles (task 6.3 / 10.2).
+  the table drifts to a tight-reg style.
+- Real-player profiles in the simulator (task 10.2, 2026-12-08; scripts/build_profiles.py ->
+  data/processed/profiles_v1/<site>_<stakes>_<n>max/, 15 s; now the simulate.py default, `--profiles none` = old).
+  Per real player: summed event counts (hand_events + size_events) and weight = hands at full n-max tables; sessions =
+  runs of consecutive recorded hands of a table a player is in (raw `table`/`players` lines; PS 100NL 6-max: 16,379
+  players, session mean 32 / median 21 hands; a hand sat out ends a session, so slightly short). Each seat draws a
+  profile ~ weight, seeds its history with u ~ U(0,1) x the real counts (stats at a random point of their timeline),
+  plays a real session length, then a new profile sits. 100k hands (reports/sim/ps_100nl_profiles, 36 min, 19,711
+  profiles seated, 0 mismatches), sim vs real (blank-player run in brackets): limp 8.4% vs 10.7 (2.2), min-open 7.4 vs
+  10.0 (3.0), hands reaching the flop 49% vs 53 (35), showdown 13.8 vs 18.4 (9.8), fold to 3-bet 52 vs 49 (58), VPIP
+  25.8 vs 26.4, PFR 14.8 vs 14.3, 3-bet 4.8 vs 5.2, c-bet 66 vs 65, AF 2.30 vs 2.19; all-in share 2.1 vs 4.9 (stacks
+  always 100 bb). So most of the passive-play gap was the missing player mix. Players do play to their profiles: grouped
+  by real VPIP, sim VPIP 14/18/22/27/36/50% vs real 13/18/22/29/41/60%, limp 1-31% vs 2-42%, fold to 3-bet tracks too.
+  Extremes are compressed (loose players play tighter than their real stats, AF lower in every group; part of that is
+  regression to the mean from grouping on noisy real rates, and the model sees stats shrunk to the population).
+  Remaining gaps: showdowns (WTSD 25% vs 31%), all-ins, limps / min-opens of the loosest players.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

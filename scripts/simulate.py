@@ -3,10 +3,16 @@ with the same tendencies as the real players they imitate?
 
     python scripts/simulate.py --site PS --stakes 100NLH --players 6 --hands 100000 --out reports/sim/ps_100nl
     python scripts/simulate.py --hands 5000 --out reports/sim/quick           # a few minutes
+    python scripts/simulate.py --profiles none --out reports/sim/ps_100nl     # every seat the same blank model player
 
 How it plays: poker_player/sim.py (real cards, the API with hero cards on every decision, stats fed back after each
-hand, stacks topped up to --stack-bb every hand). The first --burn-in hands of each table are played but left out of
-the metrics (players start with no history).
+hand, stacks topped up to --stack-bb every hand).
+
+Players (--profiles, task 10.2): by default every seat is taken by a real player's profile from
+data/processed/profiles_v1/<site>_<stakes>_<players>max (scripts/build_profiles.py): their real stats as the start of
+their history, a real session length, then the next profile sits down. The report then also checks, by the profiles'
+real VPIP, whether each kind of player plays to its stats. --profiles none: blank players (no history) for the whole
+run; the first --burn-in hands of each table are left out of the metrics.
 
 Real reference: hands from data/processed/decisions_v2 for the same site x stakes with the same number of players dealt
 (--real-files files sampled; for PS/FTP also the same table size). Real stacks vary (median ~100 bb, many short), the
@@ -31,7 +37,10 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from poker_player.sim import SEAT_COUNT_SITES, STAT_ROW_COLS, phh, simulate, table_stats, win_rates  # noqa: E402
+from poker_player.features import EVENT_COLS, hand_events  # noqa: E402
+from poker_player.sim import (  # noqa: E402
+    SEAT_COUNT_SITES, STAT_ROW_COLS, Profiles, phh, simulate, table_stats, win_rates,
+)
 
 COLS = STAT_ROW_COLS + ["num_players", "seat_count"]
 
@@ -51,6 +60,36 @@ def real_rows(site: str, stakes: str, n: int, files: int, seed: int) -> pd.DataF
     return d[keep]
 
 
+VPIP_BINS = [0, 0.15, 0.20, 0.25, 0.35, 0.50, 1.01]
+CHECK = {"VPIP": ("vpip", "hands"), "PFR": ("pfr", "hands"), "limp": ("limp", "limp_opp"), "3-bet": ("tb", "tb_opp"),
+         "fold to 3-bet": ("f3b", "f3b_opp"), "c-bet": ("cb", "cb_opp"), "AF": ("agg", "calls")}
+
+
+def profile_check(dec: pd.DataFrame, who: dict, prof: Profiles) -> pd.DataFrame:
+    """Do model players play to their profile? Players grouped by their profile's real VPIP; per group, each stat
+    pooled over the group's simulated hands vs the same profiles' real rates (weighted by their simulated hands)."""
+    d = dec[STAT_ROW_COLS].reset_index(drop=True).copy()
+    d["hand_idx"] = pd.factorize(d["hand_id"])[0]
+    sim = hand_events(d).groupby("player")[EVENT_COLS].sum()
+    j = sim.index.map(who).to_numpy()
+    real = pd.DataFrame(prof.ev[j], index=sim.index, columns=EVENT_COLS)
+    vp = real["vpip"] / real["hands"]
+    grp = pd.cut(vp, VPIP_BINS, right=False, labels=[f"{lo:.0%}-{hi:.0%}" for lo, hi in zip(VPIP_BINS, VPIP_BINS[1:])])
+    w = sim["hands"]
+    rows = {}
+    for g in grp.cat.categories:
+        m = grp == g
+        if not m.any():
+            continue
+        r = {"seated player-hands": int(w[m].sum()), "players": int(m.sum())}
+        for name, (a, o) in CHECK.items():
+            r[f"{name} sim"] = sim.loc[m, a].sum() / max(sim.loc[m, o].sum(), 1)
+            rate = real.loc[m, a] / real.loc[m, o].replace(0, np.nan)
+            r[f"{name} real"] = float((rate * w[m]).sum() / w[m][rate.notna()].sum())
+        rows[g] = r
+    return pd.DataFrame(rows).T
+
+
 def flat(s: dict) -> dict:
     out = {}
     for k in ("stats", "sizing", "flow"):
@@ -68,7 +107,10 @@ def main() -> None:
     ap.add_argument("--hands", type=int, default=100_000)
     ap.add_argument("--tables", type=int, default=128, help="tables played at once (batch size per step)")
     ap.add_argument("--stack-bb", type=float, default=100)
-    ap.add_argument("--burn-in", type=int, default=100, help="first hands per table left out of the metrics")
+    ap.add_argument("--profiles", default="auto",
+                    help="profiles_v1 folder, 'auto' (the one for --site/--stakes/--players) or 'none'")
+    ap.add_argument("--burn-in", type=int, default=None,
+                    help="first hands per table left out of the metrics (default 0 with profiles, 100 without)")
     ap.add_argument("--min-hands", type=int, default=200, help="players in the per-player spread need this many")
     ap.add_argument("--real-files", type=int, default=60)
     ap.add_argument("--seed", type=int, default=0)
@@ -76,6 +118,13 @@ def main() -> None:
     a = ap.parse_args()
     from poker_player.predict import Predictor
 
+    if a.profiles == "auto":
+        a.profiles = f"data/processed/profiles_v1/{a.site}_{a.stakes}_{a.players}max"
+        if not (ROOT / a.profiles).exists():
+            raise SystemExit(f"no {a.profiles}: run scripts/build_profiles.py or pass --profiles none")
+    prof = None if a.profiles == "none" else Profiles(ROOT / a.profiles)
+    if a.burn_in is None:
+        a.burn_in = 100 if prof is None else 0
     out = ROOT / a.out
     out.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
@@ -89,7 +138,8 @@ def main() -> None:
             print(f"{len(hands):,}/{a.hands:,} hands | {len(rows):,} decisions | {time.time() - t0:.0f}s", flush=True)
 
     with open(out / "hands.phhs", "w") as f:
-        for h, r in simulate(P, a.site, a.stakes, a.players, a.hands, a.tables, a.stack_bb, a.seed, on_step=progress):
+        for h, r in simulate(P, a.site, a.stakes, a.players, a.hands, a.tables, a.stack_bb, a.seed,
+                                profiles=prof, on_step=progress):
             hands.append(h)
             rows += r
             f.write(phh(h, a.site, a.stakes, len(hands)) + "\n")
@@ -111,11 +161,18 @@ def main() -> None:
     rank = comp[(comp["real"].abs() >= 0.01) & ~comp.index.str.contains("not facing: fold")]   # API never folds free
     big = comp.loc[rank["ratio"].sub(1).abs().sort_values(ascending=False).index].head(10)
     wr = win_rates(used_hands)
+    if prof is not None:
+        who = {p: j for h in hands for p, j in zip(h["players"], h["profiles"])}
+        pc = profile_check(used, who, prof)
+        seats = len(who)
     spread = pd.DataFrame({f"{who} {m}": v for who, s in (("sim", sim), ("real", real))
                            for m, v in s["player spread"].items()}).T
 
     fmt = lambda v: f"{v:.4f}"  # noqa: E731
-    lines = [f"# Simulation: {a.site} {a.stakes}, {a.players} model players per table", "",
+    players_txt = (f"Players: {seats:,} real-player profiles from {a.profiles} (real stats as their starting history, "
+                   f"real session lengths)." if prof is not None else "Players: blank model players (no history at "
+                   "the start), the same ones for the whole run.")
+    lines = [f"# Simulation: {a.site} {a.stakes}, {a.players} model players per table", "", players_txt, "",
              f"{len(hands):,} hands on {a.tables} tables ({len(rows):,} decisions, {sim_min:.0f} min), stacks "
              f"{a.stack_bb:g} bb every hand, seed {a.seed}. Metrics on {sim['hands']:,} hands (first {a.burn_in} "
              f"per table left out). Real: {real['hands']:,} hands with {a.players} players dealt from "
@@ -127,11 +184,19 @@ def main() -> None:
              f"## Per-player spread (players with >= {a.min_hands} hands)", "",
              "Real players differ from each other; the model players are one model whose only individual input is "
              "their own history.", "", "```", spread.to_string(float_format=fmt), "```", "",
+             *([f"## Do players play to their profile?", "",
+                "Seated profiles grouped by their real VPIP (all their hands in the data). Per group: each stat "
+                "pooled over the group's simulated hands (sim) vs the same profiles' real rates, weighted by their "
+                "simulated hands (real). Profiles with few real hands have noisy real rates (and the model sees them "
+                "shrunk to the population).", "", "```", pc.to_string(float_format=fmt), "```", ""]
+               if prof is not None else []),
              "## Win rate by position (simulation; zero-sum, no rake)", "", "```", wr.to_string(float_format=fmt),
              "```", ""]
     (out / "report.md").write_text("\n".join(lines))
     (out / "summary.json").write_text(json.dumps({"args": vars(a), "sim": sim, "real": real,
-                                                  "win_rates": wr.to_dict(orient="index")}, indent=1))
+                                                  "win_rates": wr.to_dict(orient="index"),
+                                                  **({"profile_check": pc.to_dict(orient="index")} if prof is not None
+                                                     else {})}, indent=1))
     print("\n".join(lines[:12]), flush=True)
     print(f"wrote {out}/report.md ({(time.time() - t0) / 60:.1f} min)")
 

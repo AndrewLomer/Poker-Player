@@ -51,3 +51,33 @@ def test_simulated_hands_are_complete_and_zero_sum(tmp_path):
     assert all(v >= 1 for v in seen)
     s = table_stats(dec, min_hands=1)
     assert s["hands"] == 24 and 0 < s["stats"]["vpip"] < 1
+
+
+def test_profiles_seat_real_players_and_rotate(tmp_path):
+    """Seats take profiles (seeded history), sessions end and new profiles sit down."""
+    from poker_player.features import EVENT_COLS
+    from poker_player.sim import History, Profiles, Table
+    from poker_player.sizing import SIZE_EVENT_COLS
+    ev = {c: [0.0, 0.0] for c in EVENT_COLS}
+    ev["hands"], ev["vpip"] = [1000.0, 400.0], [100.0, 200.0]                 # a nit and a loose player
+    df = pd.DataFrame({"player": ["nit", "fish"], **ev, **{c: [0.0, 0.0] for c in SIZE_EVENT_COLS},
+                       "weight": [1, 1]})
+    df.to_parquet(tmp_path / "profiles.parquet")
+    np.save(tmp_path / "sessions.npy", np.array([2]))
+    prof = Profiles(tmp_path)
+    pop = {"vpip": 0.3, "pfr": 0.2, "threebet": 0.05, "limp": 0.1, "fold_to_3bet": 0.5, "cbet": 0.6, "af": 2.0,
+           "open_mult": 3.0, "open_min_rate": 0.1, "reraise_mult": 3.0, "bet_frac": 0.6, "postflop_raise_mult": 3.0,
+           "allin_rate": 0.05}
+    hist = History(pop)
+    t = Table(0, 6, "PS", "100NLH", 100, np.random.default_rng(0), hist, prof)
+    assert all(j in (0, 1) for j in t.profile) and len(set(t.names)) == 6
+    for name, j in zip(t.names, t.profile):
+        s = hist.stats(name)
+        assert s["hands_seen"] <= (1000, 400)[j]
+        if s["hands_seen"] > 50:                                               # the seeded rate shows through
+            assert (s["vpip"] < 0.2) == (j == 0)
+    first = list(t.names)
+    t.start_hand()
+    t.start_hand()                                                             # session length 2: everyone leaves
+    t.start_hand()
+    assert not set(t.names) & set(first) and t.joined == 12
