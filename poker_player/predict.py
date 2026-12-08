@@ -21,15 +21,17 @@ GameState follows PHH (the training data's format):
 The state is replayed with pokerkit: illegal actions, acting out of turn, or a state where nobody is to act raise
 ValueError.
 
-Models: action = models/main (no cards) or, with hero_cards, a whole-hand latent-card policy trained on all six sites
+Models: action = models/seq_B2 (no cards: neural main model over the flat features + the action sequence, test log
+loss 0.1% below the LightGBM models/main; main_net=None uses models/main) or, with hero_cards, a whole-hand latent-card policy trained on all six sites
 (showdown-outcome model for PS/FTP/IPN, where losers' cards are often hidden) with the main model as a fixed offset and
 preflop + river fold-monotonicity penalties: models/traj_v9_sizes on every street
 (traj / traj_preflop can point preflop at a different model); fallback policy_v4 + premium rule preflop if traj is
 unavailable).
 Size = models/sizing_v2 or, with hero_cards, the card model's size head (traj_v9_sizes: P(size | hole cards, x) with
 sizing_v2 as a fixed offset, trained inside the hidden-card likelihood). With a card model without a size head:
-preflop models/sizing_cards_v1 (CardSizer), postflop models/sizing_cards_post_v1 (PostCardSizer). reasons = the main model's top feature contributions (LightGBM SHAP) for the
-chosen action: they explain the public-information part only.
+preflop models/sizing_cards_v1 (CardSizer), postflop models/sizing_cards_post_v1 (PostCardSizer). reasons = the LightGBM main model's top feature
+contributions (SHAP) for the chosen action: they explain the public-information part only (approximately, for the neural
+model's probabilities).
 """
 
 from __future__ import annotations
@@ -44,7 +46,8 @@ import pandas as pd
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from poker_player.features import (PLAYER_STATS, SITES, STAKES, build_features)
-from poker_player.models import ROOT, CardSizer, MainModel, Policy, PostCardSizer, SizeModel, TrajModel
+from poker_player.models import (ROOT, CardSizer, MainModel, Policy, PostCardSizer, SeqMainModel, SizeModel,
+                                 TrajModel)
 from poker_player.replay import replay_hand
 from poker_player.sizing import ALLIN, CONTEXTS, POST_BET, PREFLOP, SIZE_CLASSES, context
 
@@ -144,13 +147,16 @@ def _stacks(s: "GameState") -> list[float]:
 
 
 class Predictor:
-    def __init__(self, main="models/main", policy="models/policy_v4", sizing="models/sizing_v2",
-                 card_sizing="models/sizing_cards_v1", post_card_sizing="models/sizing_cards_post_v1",
+    def __init__(self, main="models/main", main_net="models/seq_B2", policy="models/policy_v4",
+                 sizing="models/sizing_v2", card_sizing="models/sizing_cards_v1",
+                 post_card_sizing="models/sizing_cards_post_v1",
                  traj="models/traj_v9_sizes", traj_preflop="models/traj_v9_sizes",
                  population="models/population_v1.json", device=None):
-        """traj / traj_preflop: whole-hand latent-card policies used for actions with hero_cards postflop / preflop;
+        """main_net: neural main model for actions without hero_cards (None or missing files: LightGBM main; the
+        LightGBM main model is still the card models' offset and gives the reasons).
+        traj / traj_preflop: whole-hand latent-card policies used for actions with hero_cards postflop / preflop;
         None (or missing files) falls back to policy (preflop, + premium rule) and the main model postflop."""
-        self.paths = {"main": main, "policy": policy, "sizing": sizing, "card_sizing": card_sizing,
+        self.paths = {"main": main, "main_net": main_net, "policy": policy, "sizing": sizing, "card_sizing": card_sizing,
                       "post_card_sizing": post_card_sizing, "traj": traj, "traj_preflop": traj_preflop}
         self._trajs = {}
         self.device = device
@@ -162,6 +168,11 @@ class Predictor:
     @cached_property
     def main(self) -> MainModel:
         return MainModel(self.paths["main"])
+
+    @cached_property
+    def main_net(self) -> SeqMainModel | None:
+        p = self.paths["main_net"]
+        return SeqMainModel(p, device=self.device) if p and (ROOT / p / "model.pt").exists() else None
 
     def _traj(self, key: str) -> TrajModel | None:
         p = self.paths[key]
@@ -312,6 +323,9 @@ class Predictor:
             pi = self.policy.predict(x)
             p = pi[0, c].astype(float)
             models["action"] = f"{self.paths['policy']} (+ premium rule)"
+        elif self.main_net is not None:
+            p = self.main_net.predict(x, [row["history"]], [row["position"]])[0]
+            models["action"] = f"{self.paths['main_net']} (neural, + action sequence)"
         else:
             p = self.main.predict(x)[0].astype(float)
         if not facing:

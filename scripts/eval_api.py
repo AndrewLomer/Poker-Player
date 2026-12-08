@@ -18,7 +18,7 @@ iPoker (IPN): stacks are unknown in the data (shown only for players who go all-
 always passed as unknown (stack=None, as an iPoker API user may); other players keep a stack only where the data
 shows one (all-in players), which keeps the replay consistent. The models ignore iPoker stacks (features_v4).
 Each folder's files are sampled with their own seed (seed, folder), so the sample does not depend on --sites.
-Also scores the raw component models (main, sizing_v2) on the same rows, so the effect of the API's own logic
+Also scores the raw component models (neural main seq_B2, LightGBM main, sizing_v2) on the same rows, so the effect of the API's own logic
 (legality masks, forced all-in sizes) is visible.
 """
 
@@ -149,6 +149,10 @@ def score(P: Predictor, s: GameState, label: int, b: int, tag: str, raw_models=F
         x = P._last_x
         pm = P.main.predict(x)[0]
         r["main_a"] = -np.log(max(float(pm[label]), EPS))
+        if P.main_net is not None:
+            row = P._last_row
+            pn = P.main_net.predict(x, [row["history"]], [row["position"]])[0]
+            r["net_a"] = -np.log(max(float(pn[label]), EPS))
         if label == 2 and b >= 0:
             qm = P.size_model.predict(x)[0]
             r["size_s"] = -np.log(max(float(qm[b]), EPS))
@@ -188,7 +192,7 @@ def main() -> None:
 
     def feats(s):
         res = orig(s)
-        P._last_x = res[0]
+        P._last_x, P._last_row = res[0], res[1]
         return res
 
     P.features = feats
@@ -212,7 +216,10 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     df.to_parquet(out / "decisions.parquet")
     pub = summarize(df, "pub", ["site", "street"])
-    comp = pd.DataFrame({"API action loss": [df["pub_a"].mean()], "main model": [df["main_a"].mean()],
+    ref = "net_a" if "net_a" in df else "main_a"                # the model the public path uses
+    comp = pd.DataFrame({"API action loss": [df["pub_a"].mean()],
+                         **({"neural main": [df["net_a"].mean()]} if "net_a" in df else {}),
+                         "LightGBM main": [df["main_a"].mean()],
                          "API size loss": [df["pub_s"].mean()], "sizing_v2": [df["size_s"].mean()]})
     lines = ["# End-to-end API evaluation (test split)", "",
              f"{len(df):,} test decisions from {df.groupby(['site', 'stakes']).ngroups} site x stakes folders "
@@ -227,7 +234,7 @@ def main() -> None:
     lines += [f"The API gives folding when checking is free probability 0 (a design choice). Real players did it "
               f"{int((free & (df['label'] == 0)).sum())} times in {int(free.sum()):,} free-check spots; those rows "
               f"score at the 1e-6 floor. Without the {int(z.sum())} rows the API gave probability 0: API "
-              f"{df.loc[~z, 'pub_a'].mean():.5f} vs main model {df.loc[~z, 'main_a'].mean():.5f}, so the rule "
+              f"{df.loc[~z, 'pub_a'].mean():.5f} vs the raw action model {df.loc[~z, ref].mean():.5f}, so the rule "
               f"costs {df['pub_a'].mean() - df.loc[~z, 'pub_a'].mean():.5f} nats per decision and the rest of "
               f"the API adds no error.", ""]
     summary = {"public": json.loads(pub.to_json(orient="index"))}

@@ -9,7 +9,7 @@ public cash data is far easier to get.
 ```bash
 conda env create -f environment.yml
 conda activate poker
-python scripts/download_models.py   # trained models (~100 MB) from the models-v4 GitHub release into models/
+python scripts/download_models.py   # trained models (~100 MB) from the models-v5 GitHub release into models/
 pytest
 ```
 
@@ -26,7 +26,7 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 94 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 96 tests should pass (API tests skip without models/).
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -479,7 +479,21 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
   C2 main model as offset + learned residual, trained on rows 30M-100M: -0.035%. Lesson: an offset from the main model
   must not be trained on the main model's own training rows (C on rows 0-30M looked like -0.009% only because the
   offset was overconfident there: train 0.606 vs val 0.621). B2 was still improving (val 0.6202 at end, flat over the
-  last 3k steps); more epochs / a bigger net are untried. Not in the API yet (would need export + a models release).
+  last 3k steps); more epochs / a bigger net are untried.
   Heavy jobs: scripts/watch_mem.sh <cmd> kills the process group when MemAvailable < 2 GB (WSL crashed once mid-run;
   the train.mainlp.f16 cache was truncated to whole 2M-row blocks and resumed).
+- API on seq_B2 (2026-12-08): actions WITHOUT hero cards come from models/seq_B2 (models.SeqMainModel; the token
+  parser moved to poker_player.seqnet.parse, fed with the replayed row's history/position). Predictor(main_net=None)
+  gives the LightGBM main back. LightGBM models/main stays the card models' offset and the source of `reasons` (SHAP),
+  which therefore only approximately explain the neural probabilities. Full-precision inference on 500k test rows:
+  0.62346 vs LightGBM 0.62453 (-0.17%, same as the bf16 training eval). API eval (reports/eval/api_seq, public path
+  only, 36,115 decisions; the sample differs from reports/eval/api's 37,294, cause not checked): API action 0.6363,
+  raw net 0.6358 vs LightGBM 0.6369 on the same rows (-0.18% +- 0.14%; PS -0.46%, river -0.84%, flop +0.15%, all
+  per-site/street differences within noise); free-fold rule still costs 0.0015; size loss unchanged (0.877).
+  Thin-data caveat: for players with NO history (hands_seen 0, the API default without stats) the models disagree
+  more on single spots (UTG unopened 100NL PS: limp 18% net vs 6.5% LightGBM). On real hands_seen=0 unopened rows
+  both match the data equally (limp/complete 55% vs 25% for players with history; log loss 0.7184 vs 0.7186), so
+  neither is clearly wrong; pass real stats where known. Models release models-v5 (dist/poker-player-models-v5.tar.gz
+  = v4 files + models/seq_B2). Tests: test_action_tokens_pot_fractions, test_neural_main_model_is_the_public_action_model
+  (96 pass).
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

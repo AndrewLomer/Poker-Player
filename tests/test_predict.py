@@ -8,7 +8,7 @@ from poker_player.models import ipf
 ROOT = Path(__file__).resolve().parents[1]
 NEEDED = ["models/main/model.txt", "models/policy_v4/model.pt", "models/sizing_v2/model.txt",
           "models/sizing_cards_v1/cards.txt", "models/sizing_cards_post_v1/cards.txt", "models/traj_v9_sizes/model.pt",
-          "models/population_v1.json"]
+          "models/seq_B2/model.pt", "models/population_v1.json"]
 have_models = all((ROOT / p).exists() for p in NEEDED)
 
 
@@ -23,6 +23,33 @@ def test_ipf_matches_both_margins():
     assert np.allclose((R[:, :, None] * Q).sum(1), P, atol=1e-6)      # range-weighted average = base sizes
     # with a flat tilt nothing changes
     assert np.allclose(ipf(P, R, np.ones((n, C, K))), P[:, None, :].repeat(C, 1))
+
+
+def test_action_tokens_pot_fractions():
+    from poker_player.seqnet import L, POS, parse
+    T, A = parse("UTG:F CO:R3.0 BTN:C SB:F BB:C / BB:X CO:B4.5 BTN:R12.0", "BB")
+    assert (T[:L - 8] == 0).all()                                     # right-aligned, padding first
+    assert [POS[p - 1] for p in T[L - 8:, 0]] == ["UTG", "CO", "BTN", "SB", "BB", "BB", "CO", "BTN"]
+    assert list(T[L - 8:, 2]) == [0] * 5 + [1] * 3 and list(T[L - 8:, 3]) == [0, 0, 0, 0, 1, 1, 0, 0]
+    assert np.isclose(A[L - 7, 1], 3.0 / 1.5)                           # open to 3 into the blinds (1.5)
+    assert np.isclose(A[L - 2, 1], 4.5 / 9.5)                           # flop bet 4.5 into 3 + 3 + 3 + 0.5
+    assert np.isclose(A[L - 1, 1], 12.0 / 14.0)                         # raise to 12 into 9.5 + 4.5
+    hu, _ = parse("BTN/SB:R2.5 BB:C", "BTN/SB")                         # heads-up: the button posts the small blind
+    _, A2 = parse("BTN/SB:R2.5", "BB")
+    assert np.isclose(A2[-1, 1], 2.0 / 1.5) and hu[-1, 3] == 0
+
+
+@pytest.mark.skipif(not have_models, reason="trained models not present")
+def test_neural_main_model_is_the_public_action_model():
+    from poker_player.predict import Predictor
+    net, gbm = Predictor(), Predictor(main_net=None)
+    regs = [{"stack": 100, "stats": {"hands_seen": 1000}}] * 6        # players with history: the models agree
+    for acts in ([], ["p3 f", "p4 cbr 3", "p5 f", "p6 cc", "p1 f", "p2 cc", "d db AhKd2c"]):
+        a, b = (P.predict(state(actions=acts, players=regs), n_reasons=0) for P in (net, gbm))
+        assert a.models["action"].startswith("models/seq_B2") and b.models["action"] == "models/main"
+        assert np.isclose(sum(a.action_probs.values()), 1)
+        assert max(abs(a.action_probs[k] - b.action_probs[k]) for k in a.action_probs) < 0.05  # same task
+        assert a.sizes == b.sizes                                     # sizes do not depend on the action model
 
 
 @pytest.fixture(scope="module")
@@ -97,7 +124,7 @@ def test_postflop_cards_change_sizes_and_actions(predictor):
     base, _ = mean_frac(None)
     assert nuts.used_cards and "traj_v9_sizes (card size head" in nuts.models["size"]
     assert not base.used_cards and f_nuts > f_weak
-    assert "traj_v9_sizes" in nuts.models["action"] and base.models["action"] == "models/main"
+    assert "traj_v9_sizes" in nuts.models["action"] and base.models["action"].startswith("models/seq_B2")
     air, _ = mean_frac("QhJc")
     assert nuts.action_probs["bet"] > base.action_probs["bet"] > air.action_probs["bet"]   # value bets, few bluffs
 

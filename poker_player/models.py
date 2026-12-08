@@ -2,6 +2,7 @@
 meta.json (features_v4 columns, plus the 8 hero sizing columns for the size models).
 
     MainModel      models/main          P(fold, call/check, raise | x)                      LightGBM
+    SeqMainModel   models/seq_B2        P(fold, call/check, raise | x, action sequence)     MLP + transformer
     Policy         models/policy_v4     P(fold, call/check, raise | hand class, x), preflop  torch MLP + premium rule
     SizeModel      models/sizing_v2     P(size bucket | x, bet/raise)                        LightGBM
     CardSizer      models/sizing_cards_v1  P(size bucket | hand class, x), preflop           tilt of SizeModel
@@ -46,6 +47,40 @@ class MainModel:
     def predict(self, X: np.ndarray) -> np.ndarray:
         """n x 3: fold, call/check, raise (fold is impossible when not facing a bet: callers handle that)."""
         return self.booster.predict(np.asarray(X, np.float32)[:, :len(self.columns)])
+
+
+class SeqMainModel:
+    """Neural main model (poker_player/seqnet.py): flat features plus the hand's action history as tokens."""
+
+    def __init__(self, path="models/seq_B2", device: str | None = None):
+        import torch
+
+        from poker_player.nets import Prep
+        from poker_player.seqnet import SeqNet
+
+        self.torch = torch
+        self.path = _path(path)
+        self.meta = json.loads((self.path / "meta.json").read_text())
+        self.columns, a = self.meta["columns"], self.meta["args"]
+        assert not a["main_offset"], "models trained with --main-offset need the main model's log-probs"
+        self.prep = Prep.from_state(self.meta["prep"])
+        self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        self.net = SeqNet(self.meta["n_num"], self.prep.cat_sizes, a["hidden"], a["layers"], seq=not a["no_seq"],
+                          d=a["d"], seq_layers=a["seq_layers"], L=self.meta["L"])
+        self.net.load_state_dict(torch.load(self.path / "model.pt", map_location="cpu"))
+        self.net.to(self.device).eval()
+
+    def predict(self, X: np.ndarray, histories: list[str], positions: list[str]) -> np.ndarray:
+        """n x 3: fold, call/check, raise. histories / positions as in the decision rows ("HJ:F CO:R3.0 / ...")."""
+        from poker_player.seqnet import parse
+
+        torch, dev = self.torch, self.device
+        num, cat = self.prep(np.asarray(X, np.float32)[:, :len(self.columns)])
+        T, A = zip(*(parse(h, p) for h, p in zip(histories, positions)))
+        with torch.no_grad():
+            lp = self.net(torch.from_numpy(num).to(dev), torch.from_numpy(cat).to(dev),
+                          torch.from_numpy(np.stack(T)).to(dev), torch.from_numpy(np.stack(A)).to(dev))
+        return lp.exp().cpu().numpy().astype(float)
 
 
 class Policy:

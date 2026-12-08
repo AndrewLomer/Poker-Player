@@ -28,43 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "scripts"))
 from build_features import SPLITS, load_features  # noqa: E402
 
-L = 24
-POS = ["UTG", "UTG+1", "UTG+2", "UTG+3", "UTG+4", "LJ", "HJ", "CO", "BTN", "SB", "BB", "BTN/SB"]
-ACT = {"F": 1, "X": 2, "C": 3, "B": 4, "R": 5}
-
-
-def parse(history: str, hero: str) -> tuple[np.ndarray, np.ndarray]:
-    """One history string -> (L x 4 int8, L x 2 float32), right-aligned."""
-    toks, amts = [], []
-    street, pot = 0, 0.0
-    headsup = hero == "BTN/SB" or "BTN/SB:" in history
-    commit = {"BTN/SB" if headsup else "SB": 0.5, "BB": 1.0}
-    for t in history.split():
-        if t == "/":
-            pot += sum(commit.values())
-            commit, street = {}, street + 1
-            continue
-        pos, a = t.split(":", 1)
-        k = ACT[a[0]]
-        level = max(commit.values(), default=0.0)
-        size, frac = 0.0, 0.0
-        if k in (4, 5):
-            size = float(a[1:])
-            before = pot + sum(commit.values())
-            frac = (size - commit.get(pos, 0.0)) / before if before > 0 else 0.0
-            commit[pos] = size
-        elif k == 3:
-            commit[pos] = level
-        toks.append((POS.index(pos) + 1, k, min(street, 3), int(pos == hero)))
-        amts.append((np.log1p(size), frac))
-    T = np.zeros((L, 4), np.int8)
-    A = np.zeros((L, 2), np.float32)
-    toks, amts = toks[-L:], amts[-L:]
-    if toks:
-        T[L - len(toks):] = toks
-        A[L - len(amts):] = amts
-    return T, A
-
+from poker_player.seqnet import ACT, L, POS, parse  # noqa: E402
 
 def tokenize(files: list[str], cutoff: str) -> dict:
     _, y, split, extra, _, _ = load_features(files, cutoff, "", extra_cols=("history", "position"))
