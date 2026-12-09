@@ -34,6 +34,9 @@ Simulate model players at a table: `python scripts/simulate.py --site PS --stake
 Data: "A Dataset of Poker Hand Histories" by Juho Kim, Zenodo, doi:10.5281/zenodo.24632964, CC BY 4.0 (HandHQ
 subset). For study and simulation only, not for real-time assistance in online play.
 
+License: code under the MIT License (LICENSE). The released models are trained on the CC BY 4.0 dataset above, so
+credit it when you redistribute them.
+
 The rest of this README is the project's working notes (decisions, experiments, results in order).
 
 ## Environment
