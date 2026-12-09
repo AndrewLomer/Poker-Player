@@ -13,9 +13,11 @@ the site x stakes population exactly as in training, and passed to the model on 
 players start with no history (hands_seen 0), as new players do in the data, and stay for the whole run.
 
 With profiles (Profiles, from scripts/build_profiles.py; task 10.2), every seat is taken by a real player's profile:
-drawn with probability ~ that player's hands at such tables, their history seeded with their real event counts times
-u ~ U(0, 1) (their stats at a random moment of their timeline, hands_seen included), and they leave after a session
-length drawn from the real sessions, when a new profile takes the seat. The table is then a real mix of player types.
+a real session of a real player is drawn (uniformly over sessions, so a player's seat time ~ their real hands): the
+player's history is seeded with their real event counts times u = their hands before that session / their total
+hands (their stats at that moment, hands_seen included), and they leave after the session's real length, when the
+next session takes the seat. (Without sessions.parquet: a profile ~ its hands, u ~ U(0, 1), a length from all
+sessions.) The table is then a real mix of player types.
 With real_stacks, each hand a profile's stack is drawn from that player's own real starting stacks (so short-stackers
 stay short and the table's stack mix is the real one) instead of the fixed `stack_bb`.
 
@@ -102,6 +104,14 @@ class Profiles:
         self.sz = df[SIZE_EVENT_COLS].to_numpy(float)
         self.p = df["weight"].to_numpy(float) / df["weight"].sum()
         self.sessions = np.load(path / "sessions.npy")
+        self.sess = None                                   # real sessions: (profile index, u, length)
+        if (path / "sessions.parquet").exists():
+            ss = pd.read_parquet(path / "sessions.parquet")
+            index = {p: k for k, p in enumerate(self.player)}
+            j = ss["player"].map(index)
+            ss = ss[j.notna()]
+            self.sess = (j[j.notna()].to_numpy(int), ss["start_seen"].to_numpy(float),
+                         ss["total"].clip(lower=1).to_numpy(float), ss["length"].to_numpy(int))
         self.stacks: list[np.ndarray] = []
         if (path / "stacks.parquet").exists():           # each player's real starting stacks (bb) at such tables
             st = pd.read_parquet(path / "stacks.parquet")
@@ -113,8 +123,22 @@ class Profiles:
         """A starting stack (bb) of profile j, from that player's real stacks."""
         return float(rng.choice(self.stacks[j]))
 
-    def draw(self, rng: np.random.Generator) -> tuple[int, float, int]:
-        """(profile index, fraction u of their history already played, session length in hands)."""
+    def draw(self, rng: np.random.Generator, first: bool = False) -> tuple[int, float, int]:
+        """(profile index, fraction u of their history already played, session length in hands). With
+        sessions.parquet: one real session, drawn uniformly (so each player's seat time ~ their real hands); else a
+        profile ~ weight, u ~ U(0, 1) and a length from all sessions (older profiles, or iPoker without tables).
+        first: the session in progress when the table starts, drawn ~ its length and joined at a random hand, so the
+        table is in its steady state from the first hand (fresh sessions there would over-weight short ones)."""
+        if self.sess is not None:
+            j, start, total, length = self.sess
+            if first:
+                if not hasattr(self, "_len_p"):
+                    self._len_p = length / length.sum()
+                k = int(rng.choice(len(j), p=self._len_p))
+                o = int(rng.integers(length[k]))
+            else:
+                k, o = int(rng.integers(len(j))), 0
+            return int(j[k]), float(min((start[k] + o) / total[k], 1.0)), int(length[k] - o)
         return int(rng.choice(len(self.p), p=self.p)), float(rng.random()), int(rng.choice(self.sessions))
 
 
@@ -135,15 +159,15 @@ class Table:
         self.joined = 0
         if profiles is not None:
             for k in range(n):
-                self._seat(k)
+                self._seat(k, first=True)
         self.button = int(rng.integers(n))
         self.hand_no = 0
         self.mismatches = 0
         self.st = None
 
-    def _seat(self, k: int) -> None:
-        """A new real-player profile takes seat k."""
-        j, u, length = self.profiles.draw(self.rng)
+    def _seat(self, k: int, first: bool = False) -> None:
+        """A new real-player profile takes seat k (first: the session in progress when the table starts)."""
+        j, u, length = self.profiles.draw(self.rng, first)
         self.joined += 1
         self.names[k] = f"t{self.tid}j{self.joined}"
         self.profile[k], self.left[k] = j, length

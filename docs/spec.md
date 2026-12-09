@@ -32,7 +32,9 @@ The model plays like **the average player of a given site and stakes, conditione
 So one model covers tight regulars, loose recreational players and everything between, without a separate model or
 learned embedding per player type. The simulator checks this. Real players' statistics were fed to the model, and
 the simulated players reproduced each group's style: grouped by real VPIP, simulated VPIP ran 15/18/21/28/38/52%
-against real 13/18/22/29/42/61%. Extreme players are compressed toward the middle. See the model card.
+against real 13/18/22/29/42/61%. The loosest groups look compressed, but that is how they were measured: grouped by
+all their hands, while the model sees only earlier hands shrunk toward the average. Against those inputs the
+model is calibrated. See the model card.
 
 Considered and not chosen:
 - one model of winning regulars only: too little data, and not the goal;

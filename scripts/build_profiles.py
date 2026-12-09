@@ -7,8 +7,12 @@ For one site x stakes folder:
     SIZE_EVENT_COLS from sizing.size_events, the counts the stats are built from), and `weight` = the number of
     hands they were dealt at full --players tables (seat_count == num_players == --players; for sites without a
     table size, num_players == --players). A seat at such a table is filled by a player with probability ~ weight.
-  * session lengths: runs of consecutive recorded hands of one table that a player is dealt into (raw .phhs
-    `table` / `players` lines, files in numeric order), at the same kind of tables.
+  * sessions (sessions.parquet): runs of consecutive recorded hands of one table that a player is dealt into (raw
+    .phhs `table` / `players` lines, files in numeric order), at the same kind of tables, each with its player, the
+    player's hands before it (start_seen, any table size) and the player's total hands. The simulator seats whole real
+    sessions, so a player with 5 hands in the data plays 5 hands as a newcomer (drawing players and session lengths
+    separately made such players play ~21 hands with growing history: brand-new players were 1.2% of simulated
+    decisions vs 4.9% real, and they limp most). sessions.npy keeps the lengths alone.
   * starting stacks: each player's stack (in big blinds, raw `starting_stacks`) in every such hand, so the simulator
     can give a profile the stacks that player really played with. Not written when fewer than --min-stack-share of
     stacks are known (iPoker: stacks are 'inf' except for players who later go all-in); the simulator then uses fixed
@@ -61,8 +65,9 @@ def counts(path: str, n: int, seat_sites: bool) -> pd.DataFrame:
     return a.join(z, how="outer").fillna(0)
 
 
-def raw_hands(path: str, n: int, seat_sites: bool) -> list[tuple[str, list[str], list[float]]]:
-    """(table, players, starting stacks in bb) of each full-table hand of one raw file, in file order."""
+def raw_hands(path: str, n: int, seat_sites: bool) -> list[tuple[str, list[str], list[float], bool]]:
+    """(table, players, starting stacks in bb, is a full --players table) of every hand of one raw file, in file
+    order (all hands are needed to count each player's earlier hands; only full-table hands give sessions/stacks)."""
     inf = float("inf")  # noqa: F841 (iPoker writes inf stacks; used by eval below)
     out, table, players, seats, blinds, stacks = [], None, None, None, None, None
     for line in open(path, encoding="utf-8", errors="replace"):
@@ -79,30 +84,38 @@ def raw_hands(path: str, n: int, seat_sites: bool) -> list[tuple[str, list[str],
         elif line.startswith("players = "):
             players = eval(line.split("=", 1)[1])  # noqa: S307 (a list literal of strings from our own data)
         if table and players is not None and (seats is not None or not seat_sites):
-            if len(players) == n and (not seat_sites or seats == n):
-                bb = max(blinds) if blinds else 0
-                out.append((table, players, [v / bb if bb > 0 else np.nan for v in stacks]))
+            full = len(players) == n and (not seat_sites or seats == n)
+            bb = max(blinds) if blinds else 0
+            out.append((table, players, [v / bb if bb > 0 else np.nan for v in stacks] if full else [], full))
             table = players = None
     return out
 
 
-def sessions(hands: list[tuple[str, list[str]]]) -> np.ndarray:
-    """Lengths of runs of consecutive hands of a table that each player is in."""
-    by_table: dict[str, list[list[str]]] = {}
-    for t, ps, _ in hands:
-        by_table.setdefault(t, []).append(ps)
-    lengths = []
-    for seq in by_table.values():
-        run: dict[str, int] = {}
-        for ps in seq:
+def sessions(hands: list[tuple[str, list[str], list[float], bool]]) -> pd.DataFrame:
+    """Real sessions: runs of consecutive full-table hands of one table that a player is in. Per session: player,
+    start_seen (the player's hands in the folder before the session, any table size, in time order: files in
+    numeric order, hands in file order) and length. Also each player's total hands (`total` column)."""
+    seen: dict[str, int] = {}
+    open_runs: dict[str, dict[str, list[int]]] = {}         # table -> player -> [start_seen, length]
+    out = []
+    for t, ps, _, full in hands:
+        if full:
+            runs = open_runs.setdefault(t, {})
             cur = set(ps)
-            for p in list(run):
+            for p in list(runs):
                 if p not in cur:
-                    lengths.append(run.pop(p))
+                    out.append((p, *runs.pop(p)))
             for p in cur:
-                run[p] = run.get(p, 0) + 1
-        lengths += run.values()
-    return np.array(lengths, dtype=np.int32)
+                if p in runs:
+                    runs[p][1] += 1
+                else:
+                    runs[p] = [seen.get(p, 0), 1]
+        for p in ps:
+            seen[p] = seen.get(p, 0) + 1
+    out += [(p, *r) for runs in open_runs.values() for p, r in runs.items()]
+    df = pd.DataFrame(out, columns=["player", "start_seen", "length"])
+    df["total"] = df["player"].map(seen)
+    return df
 
 
 def main() -> None:
@@ -135,16 +148,20 @@ def main() -> None:
     prof = pd.concat(parts).groupby(level=0).sum()
     prof = prof[prof["hands"] > 0]
     hands = [h for r in raws for h in r]
-    tables = len({t for t, *_ in hands})
-    if tables >= max(10, len(hands) // 1000):          # table names identify tables: sessions can be measured
-        sess, sess_src = sessions(hands), "measured"
+    full_hands = [h for h in hands if h[3]]
+    tables = len({t for t, *_ in full_hands})
+    sess_df = None
+    if tables >= max(10, len(full_hands) // 1000):     # table names identify tables: sessions can be measured
+        sess_df = sessions(hands)
+        sess_df = sess_df[sess_df["player"].isin(prof.index[prof["weight"] > 0])]
+        sess, sess_src = sess_df["length"].to_numpy(np.int32), "measured"
     elif a.sessions_from:
         sess, sess_src = np.load(ROOT / a.sessions_from / "sessions.npy"), f"copied from {a.sessions_from}"
     else:
         raise SystemExit(f"only {tables} table names for {len(hands):,} hands: sessions cannot be measured; "
                          "pass --sessions-from <profiles_v1 folder>")
-    st = pd.DataFrame({"player": [p for _, ps, _ in hands for p in ps],
-                       "stack_bb": np.array([v for *_, sv in hands for v in sv], dtype=np.float32)})
+    st = pd.DataFrame({"player": [p for _, ps, _, _ in full_hands for p in ps],
+                       "stack_bb": np.array([v for _, _, sv, _ in full_hands for v in sv], dtype=np.float32)})
     known = np.isfinite(st["stack_bb"]) & (st["stack_bb"] > 0)
     stack_share = float(known.mean()) if len(st) else 0.0
     st = st[known] if stack_share >= a.min_stack_share else st.iloc[:0]
@@ -153,6 +170,9 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     prof.reset_index(names="player").to_parquet(out / "profiles.parquet")
     np.save(out / "sessions.npy", sess)
+    (out / "sessions.parquet").unlink(missing_ok=True)
+    if sess_df is not None:
+        sess_df.to_parquet(out / "sessions.parquet")
     (out / "stacks.parquet").unlink(missing_ok=True)
     if len(st):
         st.to_parquet(out / "stacks.parquet")
@@ -160,7 +180,7 @@ def main() -> None:
     seated = prof[w > 0]
     summary = {
         "folder": name, "players": int(len(prof)), "players at full tables": int(len(seated)),
-        "full-table player-hands": int(w.sum()), "raw full-table hands": int(sum(len(r) for r in raws)),
+        "full-table player-hands": int(w.sum()), "raw full-table hands": len(full_hands),
         "hands per player (seat-weighted) p10/p50/p90": [float(np.percentile(
             np.repeat(seated["hands"].to_numpy(), seated["weight"].to_numpy().astype(int)), q)) for q in (10, 50, 90)],
         "table names": tables, "sessions source": sess_src, "share of player-hands with a known stack": stack_share,

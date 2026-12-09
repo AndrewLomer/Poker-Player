@@ -78,17 +78,19 @@ size, postflop raise size, all-in share, hands reaching the flop, hands reaching
 | Setup | Metrics within 10% |
 |---|---|
 | PS 100NL | 100% |
-| PS 25NL | 87% |
-| PS 400NL | 100% |
+| PS 25NL | 93% |
+| PS 400NL | 93% |
 | FTP 100NL | 93% |
 | ONG 200NL (5 players) | 100% |
 | PTY 50NL | 80% |
-| ABS 100NL | 93% |
-| iPoker 100NL | 64% (not a fair comparison: no real stacks or sessions, all-ins not marked) |
+| ABS 100NL | 100% |
+| iPoker 100NL | 79% (not a fair comparison: no real stacks or sessions, all-ins not marked) |
 
 v0.1 meets the threshold on all 7 comparable setups. Source: reports/sim/summary.md.
 
-A known gap on every site: limps and min-raise opens are 5–17% too low.
+Limps are 3–16% too low on every site, most on Full Tilt, Party and iPoker. On real test decisions the model's limp
+rate is calibrated (within about 1–4% by player type and by site), so the remaining gap comes from the simulated
+setting, not the model. Source: reports/eval/loose_players.md.
 
 ## 7. Consistency checks, pass or fail
 
@@ -97,7 +99,7 @@ A known gap on every site: limps and min-raise opens are 5–17% too low.
 - **Heads-up blind order:** correct on real data (`scripts/check_headsup.py`).
 - **Simulated hands are complete:** every hand is zero-sum and replays in pokerkit to the same chips
   (`tests/test_sim.py`).
-- **Test suite:** 102 tests pass (`pytest`).
+- **Test suite:** 103 tests pass (`pytest`).
 
 ## Not measured yet
 

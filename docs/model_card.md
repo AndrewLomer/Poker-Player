@@ -61,9 +61,12 @@ Details are in [metrics.md](metrics.md).
 
 - **Period.** Play is from July 2009. Pools then were looser and less solver-influenced than today. This drift is not
   measured (task 7.6).
-- **Extreme players are compressed.** Very loose players come out tighter than their real statistics: VPIP 52% vs 61%
-  for players whose real VPIP is above 50%. Aggression is a little low in every player group. In simulation, limps
-  and min-raise opens are 5–17% too low on every site.
+- **Players with little history look average.** The model sees a player's statistics from earlier hands only,
+  shrunk toward the population. A very loose player with few hands is played close to average until their stats
+  show it. Against the statistics it is given, the model is calibrated (within about 1–4% on real test decisions,
+  reports/eval/loose_players.md).
+- **Simulated limps are low.** In simulation, limps are 3–16% below real on every site, most on Full Tilt, Party and
+  iPoker. The cause is in the simulated setting, not yet found.
 - **Hidden cards.**
   - Cards are seen only at showdown, and on PS, FTP and iPoker losers often muck.
   - The card model is designed around this. It treats each hand as one unknown combo, and models which losers show

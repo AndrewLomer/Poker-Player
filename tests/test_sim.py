@@ -86,3 +86,24 @@ def test_profiles_seat_real_players_and_rotate(tmp_path):
     t.start_hand()                                                             # session length 2: everyone leaves
     t.start_hand()
     assert not set(t.names) & set(first) and t.joined == 12
+
+
+def test_profiles_seat_whole_real_sessions(tmp_path):
+    """With sessions.parquet a seat takes a real session: its player, their history at that point, its length; the
+    first session of a table is joined part-way (drawn ~ length)."""
+    from poker_player.features import EVENT_COLS
+    from poker_player.sim import Profiles
+    from poker_player.sizing import SIZE_EVENT_COLS
+    df = pd.DataFrame({"player": ["reg", "fish"], **{c: [1000.0, 5.0] for c in EVENT_COLS},
+                       **{c: [0.0, 0.0] for c in SIZE_EVENT_COLS}, "weight": [995, 5]})
+    df.to_parquet(tmp_path / "profiles.parquet")
+    np.save(tmp_path / "sessions.npy", np.array([5, 995]))
+    pd.DataFrame({"player": ["fish", "reg"], "start_seen": [0, 0], "length": [5, 995], "total": [5, 1000]}).to_parquet(
+        tmp_path / "sessions.parquet")
+    prof = Profiles(tmp_path)
+    rng = np.random.default_rng(0)
+    fresh = [prof.draw(rng) for _ in range(400)]
+    assert {(prof.player[j], u, n) for j, u, n in fresh} == {("fish", 0.0, 5), ("reg", 0.0, 995)}
+    first = [prof.draw(rng, first=True) for _ in range(400)]
+    assert sum(prof.player[j] == "reg" for j, _, _ in first) > 380                  # ~ length: the reg is seated
+    assert all(n <= (5, 995)[prof.player[j] == "reg"] and 0 <= u < 1 for j, u, n in first)

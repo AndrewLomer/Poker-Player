@@ -43,7 +43,7 @@ The rest of this README is the project's working notes (decisions, experiments, 
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 102 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 103 tests should pass (API tests skip without models/).
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -582,4 +582,22 @@ The rest of this README is the project's working notes (decisions, experiments, 
   table names are all 'HandHQ' (sessions copied from PS 100NL: build_profiles.py --sessions-from), only 1.6% of
   stacks known and only for later all-ins (not used: --min-stack-share 0.9, sim stacks 100 bb), all-ins unmarked in
   real data (real raise size 3.72x inflated); showdowns 13.6% vs 16.6%, limp -16%, min-open -16% there.
+- Loose-player gap checked (2026-12-09; scripts/diag_loose.py -> reports/eval/loose_players.md). The model is
+  calibrated on real test decisions: grouped by the stats it is given (hero_vpip, hero_limp), predicted unopened limp,
+  open-raise, cold-call and 3-bet rates are within ~1-4% of actual, also for the loosest (limp stat 55%+: 66.5%
+  predicted vs 66.1% actual), per site (unopened limp traj/real 0.95-1.03, FTP 1.00) and per hands_seen. The
+  "loosest players play too tight" result was a measurement artifact: profiles were grouped by VPIP over ALL their
+  hands, but the model only sees earlier hands shrunk toward the population (K=10); for profiles with real VPIP > 50%
+  those inputs average 51% VPIP and the sim played 52%. Real simulator bug found on the way: a profile and a session
+  length were drawn independently, so a player with 5 real hands played ~21 and new players were under-represented
+  (hands_seen < 10: 1.2% of sim unopened decisions vs 4.9% real). Fix: build_profiles.py writes sessions.parquet
+  (player, hands seen before the session, length) and each seat plays one whole real session with the history that
+  player had at that point; a table's first seats start part-way into a length-biased session so short sessions are
+  not over-represented (tests/test_sim.py::test_profiles_seat_whole_real_sessions). New-player share now 6.4% (data
+  5.9%). PS 100NL unopened limp still 9.97% vs 10.56% (-6%), matching the model's 3-4% under-prediction on PS 100NL
+  test rows plus noise. All 8 setups rerun (30k hands; reports/sim/summary.md, PS 100NL in ps_100nl_sessions), share
+  within 10%: PS 100NL 100%, PS 25NL 93% (87), PS 400NL 93% (100; min-open +15%), FTP 100NL 93%, ONG 200NL 5p 100%,
+  PTY 50NL 80%, ABS 100NL 100% (93), iPoker 79% (64). Open: FTP and PTY limps stay 13-14% low in the sim although the
+  model is calibrated on their real rows, so the cause is in the simulated setting (who sits, opponents, stacks), not
+  the model; not yet found.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).
