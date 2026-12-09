@@ -21,6 +21,20 @@ python -m poker_player.cli play     # interactive
 ```
 
 From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
+Simulate model players at a table: `python scripts/simulate.py --site PS --stakes 100NLH --hands 30000 --out reports/sim/x`
+(needs the data for real-player profiles; see docs/data.md).
+
+## Documentation (v0.1)
+
+- [docs/spec.md](docs/spec.md): goal, whose behaviour is modelled, inputs and outputs, models, scope.
+- [docs/metrics.md](docs/metrics.md): success metrics and where v0.1 stands on each.
+- [docs/data.md](docs/data.md): source and licence, splits, processed datasets, decisions data dictionary, validation.
+- [docs/model_card.md](docs/model_card.md): intended use, results, limitations.
+
+Data: "A Dataset of Poker Hand Histories" by Juho Kim, Zenodo, doi:10.5281/zenodo.24632964, CC BY 4.0 (HandHQ
+subset). For study and simulation only, not for real-time assistance in online play.
+
+The rest of this README is the project's working notes (decisions, experiments, results in order).
 
 ## Environment
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.

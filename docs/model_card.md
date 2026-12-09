@@ -1,0 +1,105 @@
+# Model card: Poker Player v0.1
+
+Draft for v0.1 (2026-12-09). Sheet task 9.1. Models: GitHub release `models-v6`, fetched with
+`python scripts/download_models.py`.
+
+## What it is
+
+A set of models that predict what a human No-Limit Hold'em cash-game player would do in a given spot:
+- whether they fold, check/call or bet/raise, with probabilities;
+- if they bet or raise, how much.
+
+The models imitate real 2009 online players (behavioural cloning). They do not try to play well or near game-theory
+optimal (GTO). See [spec.md](spec.md).
+
+| Component | Model | Trained on |
+|---|---|---|
+| Action, cards unknown | `seq_B2`: MLP over 70 features + 2-layer transformer over the last 24 actions | 100M training decisions, all sites |
+| Action and size, cards known | `traj_v9_sizes`: latent-card model; each hand is one unknown combo summed over (169 classes preflop, 1,326 combos postflop), with a showdown show-rate model for sites that hide losers | Absolute/Ongame/Party trajectories (about 95M seen), then fine-tuned on 24M-trajectory samples of all 6 sites (131M available) |
+| Size bucket, cards unknown | `sizing_v2`: LightGBM over 15 buckets, with the player's sizing tendencies | 6M bets/raises |
+| Amount within a bucket | `size_within_v1`: 100 real sizes per site × bucket × street | 1,200 training files |
+| Reasons, and offset for the card models | `main`: LightGBM fold/call/raise | 30M decisions |
+| Defaults for unknown players | `population_v1.json`: per site × stakes | training data |
+
+## Intended use
+
+- Studying how typical players of a site and stakes act, and how often.
+- Simulating realistic opponents (`scripts/simulate.py`).
+- Research on imitation learning with hidden information.
+
+## Not intended for
+
+- **Real-time help while playing online.** Most poker sites forbid it, and the model was neither built nor tested
+  for it.
+- Advice on how to win. The model copies human mistakes on purpose.
+- Tournaments, other variants, or a claim that it reflects today's games.
+
+## Data
+
+About 35.6M anonymised hands from the HandHQ subset of "A Dataset of Poker Hand Histories" (Juho Kim, Zenodo,
+CC BY 4.0):
+- July 2009, 6 sites, 25NL to 1000NL;
+- split by player and date, so test players and test dates are unseen;
+- details in [data.md](data.md).
+
+## Results (test split)
+
+Details are in [metrics.md](metrics.md).
+
+| | Value |
+|---|---|
+| Action log loss: neural / LightGBM / lookup table | 0.6218 / 0.6228 / 0.7314 |
+| Action accuracy: LightGBM / lookup table | 72.5% / 68.9% |
+| Calibration error per action class | 0.1–0.3 pt |
+| Size log loss: sizing_v2 / lookup table | 0.909 / 1.481; exact bucket 64.4%, within one bucket 85.9% |
+| Through the API, all 6 sites (36,115 decisions) | action loss 0.636, accuracy 71.5%; size loss 0.877, size accuracy 65.9% |
+| Card model, scored without cards | action loss 0.42% below the LightGBM main model, better on every site |
+| Behaviour spot tests with known cards (premiums, trash folds, river strength order, ...) | 36 of 36 pass |
+| Simulator, model players with real players' statistics and stacks | ≥ 80% of 15 key metrics within 10% of real on all 7 comparable site × stakes setups |
+
+## Known limitations and biases
+
+- **Period.** Play is from July 2009. Pools then were looser and less solver-influenced than today. This drift is not
+  measured (task 7.6).
+- **Extreme players are compressed.** Very loose players come out tighter than their real statistics: VPIP 52% vs 61%
+  for players whose real VPIP is above 50%. Aggression is a little low in every player group. In simulation, limps
+  and min-raise opens are 5–17% too low on every site.
+- **Hidden cards.**
+  - Cards are seen only at showdown, and on PS, FTP and iPoker losers often muck.
+  - The card model is designed around this. It treats each hand as one unknown combo, and models which losers show
+    per site. A synthetic test on Absolute, where losers were hidden by a known rule, recovered the show rates and
+    removed about 2/3 of the naive model's bias on losers.
+  - Fold rates of rare strong hands are still only weakly determined by the data. They are held in place by two
+    explicit rules: preflop fold rates never increase with hand strength, and the river follows the showdown order.
+- **iPoker has no stack sizes.** Probabilities there ignore stacks, and the size of an all-in is unknown. Real iPoker
+  all-ins are not marked in the data, which inflates its big raise sizes.
+- **Players with no history.** The neural and LightGBM models disagree more on single spots, though both fit real
+  history-free rows equally well. Pass real player statistics where they are known.
+- **Weakest spots:**
+  - preflop unopened decisions: 43% of all loss, and the least gain over the lookup table without cards;
+  - heads-up button play;
+  - river sizes: loss 1.23, exact bucket 50%.
+- **Reasons.** They come from SHAP on the LightGBM model, so they only approximately explain the neural model's
+  probabilities.
+- **Design choice.** Folding when checking is free gets probability 0. Real players did it 4 times in 8,570 such spots.
+- **Not tested.** No human blind test yet (task 7.4). Per-player imitation is not scored.
+
+## Ethics and privacy
+
+- Player ids in the data are obfuscated, and no real names are stored.
+- Only the models and aggregate reports are published; the data never is.
+- The sites' terms at the time of collection were not checked (see data.md).
+- The model could serve as a component of a poker bot. Using one on real-money sites breaks their rules, and this
+  project does not support it.
+
+## Reproducing
+
+The README lists every step. In order:
+1. `build_decisions` → `build_features` → `build_player_stats` / `build_sizing_stats`
+2. `train_main`, `train_sizing`
+3. `build_traj_data` → `train_traj`
+4. `build_seq_tokens` → `train_seq`
+5. `build_size_within`
+6. evaluate: `eval_main`, `eval_api`, `simulate`, `compare_sims`
+
+Full rebuilds take hours to days on one machine with 8 GB of GPU memory and about 20 GB of RAM.
