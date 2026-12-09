@@ -60,13 +60,14 @@ def values(path: str) -> pd.DataFrame:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--input", default="data/processed/decisions_v2")
     ap.add_argument("--files", type=int, default=1200)
     ap.add_argument("--min-rows", type=int, default=300)
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default="models/size_within_v1")
     a = ap.parse_args()
-    paths = sorted(glob.glob(str(ROOT / "data/processed/decisions_v2/*/*.parquet")))
+    paths = sorted(glob.glob(str(ROOT / a.input / "*/*.parquet")))
     pick = np.random.default_rng(a.seed).choice(len(paths), min(a.files, len(paths)), replace=False)
     with ProcessPoolExecutor(a.workers) as ex:
         d = pd.concat(ex.map(values, [paths[i] for i in sorted(pick)], chunksize=4), ignore_index=True)

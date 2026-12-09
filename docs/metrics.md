@@ -99,7 +99,7 @@ setting, not the model. Source: reports/eval/loose_players.md.
 - **Heads-up blind order:** correct on real data (`scripts/check_headsup.py`).
 - **Simulated hands are complete:** every hand is zero-sum and replays in pokerkit to the same chips
   (`tests/test_sim.py`).
-- **Test suite:** 103 tests pass (`pytest`).
+- **Test suite:** 108 tests pass (`pytest`).
 
 ## Not measured yet
 

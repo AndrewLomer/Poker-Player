@@ -308,6 +308,8 @@ def main() -> None:
     }
     arows = []
     for name, m in anchors.items():
+        if not m.any():                                  # possible on small data (configs/smoke.yaml)
+            continue
         d = {kk: v[m] for kk, v in C.items()}
         Pi, _ = run(model, to_gpu(d, prep, cols, dev))
         a = torch.from_numpy(np.where(d["act"] == 2, 2, 1)).to(dev)
@@ -333,6 +335,8 @@ def main() -> None:
     charts = {}
     for label, m in {"Unopened CO, 6 players dealt": (sp == 0) & (pos == "CO") & six,
                      "BB facing one raise, 6 players dealt": (sp == 1) & (pos == "BB") & six}.items():
+        if not m.any():
+            continue
         d = {"X": Xf[m][:20000], "y": np.zeros(min(m.sum(), 20000), np.int64), "cls": np.zeros(min(m.sum(), 20000), np.int64)}
         Pi, _ = run(model, to_gpu(d, prep, cols, dev))
         charts[label] = (int(len(d["y"])), Pi.mean(0).cpu().numpy())     # 169 x 3

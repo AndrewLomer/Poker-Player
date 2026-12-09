@@ -1,0 +1,42 @@
+# Every step of configs/v0.1.yaml on one folder (ABS 100NL, 325 files) with tiny training runs: checks that the
+# whole chain runs and each step finds the previous one's outputs. The models are useless; outputs go under
+# data/smoke/ (gitignored, delete when done). About 10 minutes.
+#
+#   python scripts/train.py configs/smoke.yaml
+#
+# Note: scripts write reports named after their output folder (reports/traj/traj_v4.md, reports/sizing/sizing_v2.md,
+# ...), so a smoke run overwrites the real reports. Restore them afterwards: git checkout -- reports, and delete
+# any new untracked files under reports/.
+
+extends: v0.1.yaml
+
+vars:
+  data: data/smoke/processed
+  models: data/smoke/models
+
+overrides:
+  decisions: {input: "{raw}/ABS-*_100NLH_OBFU", workers: 4}
+  player_stats: {folders: "ABS-*_100NLH_OBFU", workers: 2}
+  features: {workers: 2}
+  seq_tokens: {workers: 2, max-train: 300000}
+  sizing_stats: {folders: "ABS-*_100NLH_OBFU", workers: 1}
+  sizing_data: {workers: 2}
+  sizing_data_strength: {workers: 2}
+  cards_data: {workers: 2}
+  cards_preflop_data: {workers: 2}
+  traj_data_3sites: {workers: 2}
+  traj_data_all: {workers: 2}
+  main: {max-rows: 200000, val-rows: 50000, test-rows: 50000, rounds: 30, threads: 4}
+  seq: {train-rows: 200000, val-rows: 20000, chunk: 100000}
+  sizing: {max-rows: 200000, val-rows: 50000, rounds: 30, threads: 4}
+  cards: {max-rows: 100000, epochs: 1}
+  policy: {max-rows: 100000, epochs: 1}
+  sizing_cards_preflop: {max-rows: 100000, threads: 4}
+  sizing_cards_postflop: {max-rows: 100000, threads: 4}
+  traj_v4: {max-traj: 40000, chunk-traj: 20000, val-traj: 5000, epochs: 1}
+  traj_v5_mono: {max-traj: 40000, chunk-traj: 20000, val-traj: 5000}
+  traj_v7_river: {max-traj: 40000, chunk-traj: 20000, val-traj: 5000}
+  traj_v8_all: {max-traj: 40000, chunk-traj: 20000, val-traj: 5000}
+  traj_v9_sizes: {max-traj: 40000, chunk-traj: 20000, val-traj: 5000}
+  population: {max-rows: 200000}
+  size_within: {files: 50, min-rows: 30, workers: 2}

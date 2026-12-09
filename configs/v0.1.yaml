@@ -1,0 +1,191 @@
+# Every step that builds the data and models shipped in v0.1 (release models-v6), in order.
+#
+#   python scripts/train.py configs/v0.1.yaml --dry-run     # print the commands
+#   python scripts/train.py configs/v0.1.yaml               # run the steps whose outputs are missing
+#   python scripts/train.py configs/v0.1.yaml --only sizing # one step (or --from / --to)
+#
+# Settings are the ones recorded in each shipped model's meta.json (args). Two things are not bit-for-bit:
+# - traj_v4 .. traj_v8_all were trained on data/processed/traj_full and traj_all, built by older code. traj_full is
+#   rebuilt here with the same sites; traj_all is replaced by traj_all2 (= traj_all plus size fields, otherwise
+#   identical; checked 2026-12-08). The new fields are only read with --sizes (traj_v9_sizes).
+# - GPU training (torch) is not deterministic, so neural models come out close to, not equal to, the shipped ones.
+# Time on the original machine (8-core CPU, 1 GPU, 64 GB RAM): roughly 30-35 hours in all, most of it data builds
+# and the card model chain. Disk: about 300 GB under data/processed.
+#
+# Values in {braces} are vars; override them with --var name=value (e.g. --var models=models_repro to keep the
+# shipped models). Scripts also write reports under reports/, which a rerun overwrites.
+
+vars:
+  raw: data/raw/handhq
+  data: data/processed
+  models: models
+
+stages:
+  # ---------------------------------------------------------------- data
+  - name: decisions                      # one row per decision, all sites x stakes
+    script: build_decisions.py
+    args: {input: "{raw}/*", output: "{data}/decisions_v2", workers: 8}
+    outputs: ["{data}/decisions_v2"]
+
+  - name: player_stats                   # tendencies from each player's earlier hands only
+    script: build_player_stats.py
+    args: {input: "{data}/decisions_v2", raw: "{raw}", output: "{data}/player_stats_v1", workers: 6}
+    outputs: ["{data}/player_stats_v1"]
+
+  - name: features                       # public features + player stats, train/val/test split
+    script: build_features.py
+    args: {input: "{data}/decisions_v2", stats: "{data}/player_stats_v1", output: "{data}/features_v4", workers: 6}
+    outputs: ["{data}/features_v4/meta.json"]
+
+  - name: seq_tokens                     # last 24 action tokens per decision, aligned with features_v4
+    script: build_seq_tokens.py
+    args: {input: "{data}/decisions_v2", features: "{data}/features_v4", workers: 8}
+    outputs: ["{data}/features_v4/tokens.json"]
+
+  - name: sizing_stats                   # sizing tendencies from earlier hands only
+    script: build_sizing_stats.py
+    args: {input: "{data}/decisions_v2", output: "{data}/sizing_stats_v1", workers: 3}
+    outputs: ["{data}/sizing_stats_v1"]
+
+  - name: sizing_data                    # every bet/raise with its size bucket
+    script: build_card_data.py
+    args: {mode: sizing, input: "{data}/decisions_v2", stats: "{data}/player_stats_v1",
+           size-stats: "{data}/sizing_stats_v1", output: "{data}/sizing_v2", workers: 6}
+    outputs: ["{data}/sizing_v2/meta.json"]
+
+  - name: sizing_data_strength           # the same + postflop hand strength (postflop card sizer)
+    script: build_card_data.py
+    args: {mode: sizing, hand-strength: true, input: "{data}/decisions_v2", stats: "{data}/player_stats_v1",
+           size-stats: "{data}/sizing_stats_v1", output: "{data}/sizing_v3", workers: 6}
+    outputs: ["{data}/sizing_v3/meta.json"]
+
+  - name: cards_data                     # decisions whose cards were shown
+    script: build_card_data.py
+    args: {mode: shown, input: "{data}/decisions_v2", stats: "{data}/player_stats_v1", output: "{data}/cards_v2",
+           workers: 6}
+    outputs: ["{data}/cards_v2/meta.json"]
+
+  - name: cards_preflop_data             # every preflop decision (6,000 files), for the preflop policy
+    script: build_card_data.py
+    args: {mode: preflop, limit-files: 6000, input: "{data}/decisions_v2", stats: "{data}/player_stats_v1",
+           output: "{data}/cards_v2_preflop", workers: 6}
+    outputs: ["{data}/cards_v2_preflop/meta.json"]
+
+  - name: traj_data_3sites               # whole-hand trajectories, sites where losers' cards are mostly shown
+    script: build_traj_data.py
+    args: {sites: [ABS, ONG, PTY], input: "{data}/decisions_v2", stats: "{data}/player_stats_v1",
+           size-stats: "{data}/sizing_stats_v1", output: "{data}/traj_full", workers: 4}
+    outputs: ["{data}/traj_full/meta.json"]
+
+  - name: traj_data_all                  # all six sites, with size fields
+    script: build_traj_data.py
+    args: {sites: [ABS, FTP, IPN, ONG, PS, PTY], input: "{data}/decisions_v2", stats: "{data}/player_stats_v1",
+           size-stats: "{data}/sizing_stats_v1", output: "{data}/traj_all2", workers: 8}
+    outputs: ["{data}/traj_all2/meta.json"]
+
+  # ---------------------------------------------------------------- models
+  - name: main                           # LightGBM action model (models/main)
+    script: train_main.py
+    args: {features: "{data}/features_v4", max-rows: 30000000, val-rows: 2000000, test-rows: 5000000,
+           rounds: 3000, learning-rate: 0.1, num-leaves: 255, min-data-in-leaf: 200, threads: 8, seed: 0,
+           out: "{models}/main"}
+    outputs: ["{models}/main/model.txt"]
+
+  - name: seq                            # neural action model with the action sequence (models/seq_B2)
+    script: train_seq.py
+    args: {features: "{data}/features_v4", main: "{models}/main", train-rows: 100000000, train-start: 0,
+           val-rows: 500000, test-rows: 0, chunk: 6000000, epochs: 1.0, batch: 4096, lr: 0.001, hidden: 512,
+           layers: 3, d: 64, seq-layers: 2, seed: 0, out: "{models}/seq_B2"}
+    outputs: ["{models}/seq_B2/model.pt"]
+
+  - name: sizing                         # size bucket model
+    script: train_sizing.py
+    args: {data: "{data}/sizing_v2", max-rows: 6000000, val-rows: 1000000, rounds: 3000, learning-rate: 0.1,
+           num-leaves: 255, min-data-in-leaf: 200, threads: 10, seed: 0, out: "{models}/sizing_v2"}
+    outputs: ["{models}/sizing_v2/model.txt"]
+
+  - name: cards                          # P(hand class | action, spot) on shown hands
+    script: train_cards.py
+    args: {data: "{data}/cards_v2", max-rows: 0, epochs: 8, batch: 4096, lr: 0.002, hidden: 512, layers: 3,
+           seed: 0, out: "{models}/cards_v2"}
+    outputs: ["{models}/cards_v2/model.pt"]
+
+  - name: policy                         # preflop policy (fallback when the card model is missing)
+    script: train_policy.py
+    args: {data: "{data}/cards_v2_preflop", card-data: "{data}/cards_v2", shown-data: "{data}/cards_v2",
+           features: "{data}/features_v4", main: "{models}/main", cards: "{models}/cards_v2", first-only: true,
+           epochs: 4, batch: 4096, lr: 0.002, hidden: 512, layers: 3, g-penalty: 0.001, max-rows: 0, seed: 0,
+           out: "{models}/policy_v4"}
+    outputs: ["{models}/policy_v4/model.pt"]
+
+  - name: sizing_cards_preflop           # preflop card tilt for sizes (fallback)
+    script: sizing_cards_probe.py
+    args: {data: "{data}/sizing_v2", base-model: "{models}/sizing_v2", max-rows: 4000000, threads: 10,
+           out: "{models}/sizing_cards_probe"}
+    outputs: ["{models}/sizing_cards_probe/cards.txt"]
+
+  - name: sizing_cards_preflop_copy      # the API reads it under its release name
+    copy: {from: "{models}/sizing_cards_probe", to: "{models}/sizing_cards_v1"}
+    outputs: ["{models}/sizing_cards_v1/cards.txt"]
+
+  - name: sizing_cards_postflop          # postflop card tilt for sizes (fallback)
+    script: sizing_cards_probe_postflop.py
+    args: {data: "{data}/sizing_v3", base-model: "{models}/sizing_v2", max-rows: 5000000, threads: 10,
+           out: "{models}/sizing_cards_post_probe"}
+    outputs: ["{models}/sizing_cards_post_probe/cards.txt"]
+
+  - name: sizing_cards_postflop_copy
+    copy: {from: "{models}/sizing_cards_post_probe", to: "{models}/sizing_cards_post_v1"}
+    outputs: ["{models}/sizing_cards_post_v1/cards.txt"]
+
+  # Card model: trained from scratch on three sites, then fine-tuned step by step (the order it was developed in).
+  - name: traj_v4
+    script: train_traj.py
+    args: {data: "{data}/traj_full", main: "{models}/main", main-offset: true, max-traj: 0, chunk-traj: 6000000,
+           val-traj: 300000, epochs: 2, batch: 1024, lr: 0.0005, hidden: 512, layers: 3, width: 128, seed: 0,
+           out: "{models}/traj_v4"}
+    outputs: ["{models}/traj_v4/model.pt"]
+
+  - name: traj_v5_mono                   # + preflop fold-monotonicity penalty
+    script: train_traj.py
+    args: {data: "{data}/traj_full", main: "{models}/main", main-offset: true, init: "{models}/traj_v4/model.pt",
+           mono: 1.0, max-traj: 12000000, chunk-traj: 6000000, val-traj: 300000, epochs: 1, batch: 1024,
+           lr: 0.0002, hidden: 512, layers: 3, width: 128, seed: 0, out: "{models}/traj_v5_mono"}
+    outputs: ["{models}/traj_v5_mono/model.pt"]
+
+  - name: traj_v7_river                  # + river monotonicity
+    script: train_traj.py
+    args: {data: "{data}/traj_full", main: "{models}/main", main-offset: true,
+           init: "{models}/traj_v5_mono/model.pt", mono: 1.0, river-mono: 1.0, max-traj: 12000000,
+           chunk-traj: 6000000, val-traj: 300000, epochs: 1, batch: 1024, lr: 0.0002, hidden: 512, layers: 3,
+           width: 128, seed: 0, out: "{models}/traj_v7_river"}
+    outputs: ["{models}/traj_v7_river/model.pt"]
+
+  - name: traj_v8_all                    # all six sites, showdown outcomes for hidden losers
+    script: train_traj.py
+    args: {data: "{data}/traj_all2", main: "{models}/main", main-offset: true,
+           init: "{models}/traj_v7_river/model.pt", mono: 1.0, river-mono: 1.0, showdown: true, show-lr: 0.01,
+           max-traj: 24000000, chunk-traj: 6000000, val-traj: 300000, epochs: 1, batch: 1024, lr: 0.0002,
+           hidden: 512, layers: 3, width: 128, seed: 0, out: "{models}/traj_v8_all"}
+    outputs: ["{models}/traj_v8_all/model.pt"]
+
+  - name: traj_v9_sizes                  # + bet sizes given the cards (the shipped card model)
+    script: train_traj.py
+    args: {data: "{data}/traj_all2", main: "{models}/main", main-offset: true,
+           init: "{models}/traj_v8_all/model.pt", mono: 1.0, river-mono: 1.0, showdown: true, show-lr: 0.01,
+           sizes: true, sizer: "{models}/sizing_v2", max-traj: 24000000, chunk-traj: 6000000, val-traj: 300000,
+           epochs: 1, batch: 1024, lr: 0.0002, hidden: 512, layers: 3, width: 128, seed: 0,
+           out: "{models}/traj_v9_sizes"}
+    outputs: ["{models}/traj_v9_sizes/model.pt"]
+
+  # ---------------------------------------------------------------- lookup tables
+  - name: population                     # population stats per site x stakes (players with unknown stats)
+    script: build_population_defaults.py
+    args: {data: "{data}/sizing_v2", max-rows: 15000000, out: "{models}/population_v1.json"}
+    outputs: ["{models}/population_v1.json"]
+
+  - name: size_within                    # real sizes inside each size bucket
+    script: build_size_within.py
+    args: {input: "{data}/decisions_v2", files: 1200, min-rows: 300, workers: 8, seed: 0,
+           out: "{models}/size_within_v1"}
+    outputs: ["{models}/size_within_v1/quantiles.json"]

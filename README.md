@@ -24,6 +24,19 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
 Simulate model players at a table: `python scripts/simulate.py --site PS --stakes 100NLH --hands 30000 --out reports/sim/x`
 (needs the data for real-player profiles; see docs/data.md).
 
+## Rebuilding the data and models
+
+```bash
+python scripts/train.py configs/v0.1.yaml --dry-run   # the 27 steps, raw hand histories -> every released model
+python scripts/train.py configs/v0.1.yaml             # runs the steps whose outputs are missing
+python scripts/train.py configs/v0.1.yaml --var models=models_repro --force   # rebuild models into another folder
+python scripts/train.py configs/smoke.yaml            # whole chain on one folder with tiny runs (~10 min)
+```
+
+Needs the raw data in data/raw/handhq (docs/data.md), ~300 GB of disk and roughly 30-35 hours on an 8-core CPU
+with one GPU. Settings are the ones recorded in each released model's meta.json. Not bit-exact: GPU training is not
+deterministic, and the card model's first fine-tunes were trained on older builds of the trajectory data.
+
 ## Documentation (v0.1)
 
 - [docs/spec.md](docs/spec.md): goal, whose behaviour is modelled, inputs and outputs, models, scope.
@@ -43,7 +56,7 @@ The rest of this README is the project's working notes (decisions, experiments, 
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 103 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 108 tests should pass (API tests skip without models/).
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -90,6 +103,11 @@ The rest of this README is the project's working notes (decisions, experiments, 
 - Split train/val/test by player and by date, never by random row: train = player buckets 20-99
   (crc32 % 100) up to 2009-07-18; val = buckets 10-19 after; test = buckets 0-9 after.
 - Labels: fold / call (check or call) / raise (bet or raise).
+- No class weights or resampling (task 6.2, 2026-12-09): the target is real action frequencies, and reweighting would
+  bias them. Rare actions are predicted at their real rates (action calibration 0.1-0.3 pts per class; limps
+  calibrated by player type; size buckets incl. min-raises and all-ins within 1 pt of real shares).
+- Storage: data/, models/, logs/, dist/ are gitignored. Raw data from Zenodo, processed data rebuilt locally
+  (configs/v0.1.yaml), models shipped as a tar.gz on GitHub releases with a SHA256 check (scripts/download_models.py).
 
 ## Status / next
 - Done: decisions_v2 for all folders (292.7M decisions, 35.6M hands, 199 bad hands);
@@ -600,4 +618,13 @@ The rest of this README is the project's working notes (decisions, experiments, 
   PTY 50NL 80%, ABS 100NL 100% (93), iPoker 79% (64). Open: FTP and PTY limps stay 13-14% low in the sim although the
   model is calibrated on their real rows, so the cause is in the simulated setting (who sits, opponents, stacks), not
   the model; not yet found.
+- One-command rebuild (task 6.5, 2026-12-09): scripts/train.py runs configs/v0.1.yaml, 27 steps from raw hands to every
+  released model (11 data builds, 14 trainings, 2 copies), settings from each shipped model's meta.json; skips steps
+  whose outputs exist unless they failed last time (logs/train/<config>/<stage>.failed). configs/smoke.yaml = the same
+  chain on ABS 100NL with tiny runs: all 27 steps pass in ~8 min, and the resulting models load and predict through
+  Predictor (card model chain and fallbacks). Fixes found by it: train_policy.py crashed on empty anchor/chart subsets
+  (small data); sizing_cards_probe.py now writes the meta.json CardSizer reads (models/sizing_cards_v1's was written
+  by hand); build_size_within.py got --input. Not bit-exact: traj_v4..v8_all were trained on traj_full / traj_all
+  built by older code (rebuilt here from current code; traj_all2 = traj_all + size fields) and GPU training is not
+  deterministic. The full rebuild has not been run (~30-35 h).
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).
