@@ -555,4 +555,14 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
   share of 'raise 3.25x+' among postflop raises also moved to 22.3% vs 23.2% real (was 18.9%). Other metrics unchanged
   (VPIP 26.2 vs 26.4, PFR 14.5 vs 14.3, showdowns 17.4 vs 18.4%). Largest gaps now: preflop raises when unopened 15.1%
   vs 13.5%, limp 9.7 vs 10.7%, min-open 9.1 vs 10.0%, all-in share 5.3 vs 4.9%.
+- Simulator on other sites x stakes (2026-12-09; reports/sim/summary.md via scripts/compare_sims.py; 30k hands each,
+  10-17 min, profiles built per site x stakes). Share of 15 key metrics within 10% of real: PS 100NL 100%, PS 25NL
+  87%, PS 400NL 100%, FTP 100NL 93%, ONG 200NL 100% (5 players: Ongame has ~no 6-player hands, 53% are 5-handed;
+  a first 6-player run had 18 real hands), PTY 50NL 80%, ABS 100NL 93%, iPoker 100NL 64%. Stakes effects come out
+  right (PS 25NL -> 400NL: VPIP 27.7/25.3 vs real 28.1/25.1, 3-bet 4.0/6.3 vs 4.1/6.4, min-open 9.5/23.2 vs
+  10.6/22.0, open size 3.67/2.92 vs 3.64/2.93). Consistent model gap on every site: limps 5-16% and min-opens 1-17%
+  too low (the loose-player compression); all-in share +7 to +17% on PS 25NL / ABS. iPoker is the least comparable:
+  table names are all 'HandHQ' (sessions copied from PS 100NL: build_profiles.py --sessions-from), only 1.6% of
+  stacks known and only for later all-ins (not used: --min-stack-share 0.9, sim stacks 100 bb), all-ins unmarked in
+  real data (real raise size 3.72x inflated); showdowns 13.6% vs 16.6%, limp -16%, min-open -16% there.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

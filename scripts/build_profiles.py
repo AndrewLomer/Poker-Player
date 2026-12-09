@@ -10,7 +10,9 @@ For one site x stakes folder:
   * session lengths: runs of consecutive recorded hands of one table that a player is dealt into (raw .phhs
     `table` / `players` lines, files in numeric order), at the same kind of tables.
   * starting stacks: each player's stack (in big blinds, raw `starting_stacks`) in every such hand, so the simulator
-    can give a profile the stacks that player really played with (sites without stacks, iPoker: none are written).
+    can give a profile the stacks that player really played with. Not written when fewer than --min-stack-share of
+    stacks are known (iPoker: stacks are 'inf' except for players who later go all-in); the simulator then uses fixed
+    stacks. Sessions need real table names; iPoker's are all 'HandHQ', so pass --sessions-from.
 
 Writes data/processed/profiles_v1/<site>_<stakes>_<players>max/{profiles.parquet, sessions.npy, stacks.parquet,
 summary.json}.
@@ -109,6 +111,12 @@ def main() -> None:
     ap.add_argument("--stakes", default="100NLH")
     ap.add_argument("--players", type=int, default=6)
     ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--sessions-from", default=None,
+                    help="profiles_v1 folder to copy session lengths from when this site's cannot be measured "
+                         "(iPoker: every hand's table is 'HandHQ')")
+    ap.add_argument("--min-stack-share", type=float, default=0.9,
+                    help="write stacks only if at least this share of player-hands has a known stack (iPoker: "
+                         "~2%, and only for players who later go all-in, so they are not used)")
     a = ap.parse_args()
     t0 = time.time()
     seat_sites = a.site in SEAT_COUNT_SITES
@@ -127,15 +135,25 @@ def main() -> None:
     prof = pd.concat(parts).groupby(level=0).sum()
     prof = prof[prof["hands"] > 0]
     hands = [h for r in raws for h in r]
-    sess = sessions(hands)
+    tables = len({t for t, *_ in hands})
+    if tables >= max(10, len(hands) // 1000):          # table names identify tables: sessions can be measured
+        sess, sess_src = sessions(hands), "measured"
+    elif a.sessions_from:
+        sess, sess_src = np.load(ROOT / a.sessions_from / "sessions.npy"), f"copied from {a.sessions_from}"
+    else:
+        raise SystemExit(f"only {tables} table names for {len(hands):,} hands: sessions cannot be measured; "
+                         "pass --sessions-from <profiles_v1 folder>")
     st = pd.DataFrame({"player": [p for _, ps, _ in hands for p in ps],
                        "stack_bb": np.array([v for *_, sv in hands for v in sv], dtype=np.float32)})
-    st = st[np.isfinite(st["stack_bb"]) & (st["stack_bb"] > 0)]
+    known = np.isfinite(st["stack_bb"]) & (st["stack_bb"] > 0)
+    stack_share = float(known.mean()) if len(st) else 0.0
+    st = st[known] if stack_share >= a.min_stack_share else st.iloc[:0]
 
     out = ROOT / f"data/processed/profiles_v1/{a.site}_{a.stakes}_{a.players}max"
     out.mkdir(parents=True, exist_ok=True)
     prof.reset_index(names="player").to_parquet(out / "profiles.parquet")
     np.save(out / "sessions.npy", sess)
+    (out / "stacks.parquet").unlink(missing_ok=True)
     if len(st):
         st.to_parquet(out / "stacks.parquet")
     w = prof["weight"]
@@ -145,6 +163,7 @@ def main() -> None:
         "full-table player-hands": int(w.sum()), "raw full-table hands": int(sum(len(r) for r in raws)),
         "hands per player (seat-weighted) p10/p50/p90": [float(np.percentile(
             np.repeat(seated["hands"].to_numpy(), seated["weight"].to_numpy().astype(int)), q)) for q in (10, 50, 90)],
+        "table names": tables, "sessions source": sess_src, "share of player-hands with a known stack": stack_share,
         "sessions": int(len(sess)), "session hands mean / p50 / p90": [
             float(sess.mean()), float(np.median(sess)), float(np.percentile(sess, 90))],
         "player-hands with a stack": int(len(st)),
