@@ -55,6 +55,7 @@ from poker_player.sizing import ALLIN, CONTEXTS, POST_BET, PREFLOP, SIZE_CLASSES
 CARD = r"[2-9TJQKA][cdhs]"
 SIZE_STATS = ["open_mult", "open_min_rate", "reraise_mult", "bet_frac", "postflop_raise_mult", "allin_rate"]
 # representative size per bucket: preflop / postflop raise = multiple of the bet level faced, bet = pot fraction
+# fixed amount per bucket, used only without models/size_within_v1 (real within-bucket sizes; see _within_value)
 PRE_MULT = [None, 2.5, 3.0, 3.5, 4.0, 5.0]          # None = minimum legal raise
 BET_FRAC = [0.33, 0.5, 0.7, 1.0, 1.5]
 RAISE_MULT = [None, 2.5, 4.0]
@@ -159,19 +160,41 @@ class Predictor:
                  sizing="models/sizing_v2", card_sizing="models/sizing_cards_v1",
                  post_card_sizing="models/sizing_cards_post_v1",
                  traj="models/traj_v9_sizes", traj_preflop="models/traj_v9_sizes",
-                 population="models/population_v1.json", device=None):
+                 population="models/population_v1.json", size_within="models/size_within_v1", device=None):
         """main_net: neural main model for actions without hero_cards (None or missing files: LightGBM main; the
         LightGBM main model is still the card models' offset and gives the reasons).
         traj / traj_preflop: whole-hand latent-card policies used for actions with hero_cards postflop / preflop;
-        None (or missing files) falls back to policy (preflop, + premium rule) and the main model postflop."""
+        None (or missing files) falls back to policy (preflop, + premium rule) and the main model postflop.
+        size_within: real sizes inside each size bucket (scripts/build_size_within.py): the raise-to amount of the
+        chosen bucket is a real size drawn from it in mode='sample', its median in mode='argmax' and in `sizes`
+        (None or missing: one fixed size per bucket, PRE_MULT / BET_FRAC / RAISE_MULT)."""
         self.paths = {"main": main, "main_net": main_net, "policy": policy, "sizing": sizing, "card_sizing": card_sizing,
-                      "post_card_sizing": post_card_sizing, "traj": traj, "traj_preflop": traj_preflop}
+                      "post_card_sizing": post_card_sizing, "traj": traj, "traj_preflop": traj_preflop,
+                      "size_within": size_within}
         self._trajs = {}
         self.device = device
         self.population = json.loads((ROOT / population).read_text())
         self.size_model = SizeModel(sizing)
         self.columns = self.size_model.columns          # features_v4 (70) + 8 hero sizing columns
         self.categories = self.size_model.meta["categories"]
+
+    @cached_property
+    def within(self) -> dict | None:
+        p = self.paths["size_within"]
+        f = ROOT / p / "quantiles.json" if p else None
+        return json.loads(f.read_text())["table"] if f and f.exists() else None
+
+    def _within_value(self, k: int, site: str, street: str, rng: np.random.Generator | None) -> float | None:
+        """A real within-bucket size for bucket k (multiple of the bet faced, or share of the pot for postflop
+        bets): drawn with rng, the median without. None: no table entry (min / all-in buckets, or no table)."""
+        if self.within is None:
+            return None
+        cls, sg = SIZE_CLASSES[k], "preflop" if street == "preflop" else "postflop"
+        for site_key, st in ((site, street), ("all", street), (site, sg), ("all", sg)):
+            vals = self.within.get(site_key, {}).get(cls, {}).get(st)
+            if vals:
+                return float(vals[int(rng.integers(len(vals)))] if rng is not None else vals[len(vals) // 2])
+        return None
 
     @cached_property
     def main(self) -> MainModel:
@@ -428,9 +451,9 @@ class Predictor:
             q = q.astype(float)
             level = float(max(st.bets))
             pot = float(st.total_pot_amount)
-            amounts = {}
+            amounts, args = {}, (level, pot, to_call, float(st.bets[i]), lo, hi)
             for k in np.flatnonzero(q > 0):
-                amounts[k] = self._amount(k, level, pot, to_call, float(st.bets[i]), lo, hi)
+                amounts[k] = self._amount(k, *args, v=self._within_value(k, s.site, row["street"], None))
             if not stack_known:                         # unknown stack: all-in has no amount, nothing above is capped
                 hi = None
                 if ALLIN in amounts:
@@ -452,6 +475,10 @@ class Predictor:
             w = np.array([z["prob"] for z in sizes])
             k = int(rng.choice(ks, p=w / w.sum())) if mode == "sample" else int(ks[np.argmax(w)])
             bucket, amount = SIZE_CLASSES[k], next(z["raise_to"] for z in sizes if z["bucket"] == SIZE_CLASSES[k])
+            if mode == "sample" and k != ALLIN and amount is not None:   # a real size from the bucket, not its median
+                v = self._within_value(k, s.site, row["street"], rng)
+                if v is not None:
+                    amount = self._amount(k, *args, v=v)
         t = c["traj"]
         return Decision(player=i + 1, position=row["position"], street=row["street"], to_call=to_call,
                         action=names[a], amount=amount, size_bucket=bucket,
@@ -462,18 +489,20 @@ class Predictor:
                         models=c["models"], reasons=self.reasons(x, a, n_reasons))
 
     @staticmethod
-    def _amount(k, level, pot, to_call, put_in, lo, hi) -> float:
-        """Representative raise-to amount (chips) for bucket k, clipped to the legal range."""
+    def _amount(k, level, pot, to_call, put_in, lo, hi, v=None) -> float:
+        """Raise-to amount (chips) for bucket k, clipped to the legal range. v: the size (multiple of the bet faced, or
+        share of the pot for postflop bets); None = the bucket's fixed size."""
         if k == ALLIN:
             return hi
+        size = v
         if k < len(PREFLOP):
-            m = PRE_MULT[k]
-            v = lo if m is None else m * level
+            m = PRE_MULT[k] if size is None else size
+            v = lo if PRE_MULT[k] is None else m * level
         elif k < len(PREFLOP) + len(POST_BET):
-            v = put_in + BET_FRAC[k - len(PREFLOP)] * pot
+            v = put_in + (BET_FRAC[k - len(PREFLOP)] if size is None else size) * pot
         else:
-            m = RAISE_MULT[k - len(PREFLOP) - len(POST_BET)]
-            v = lo if m is None else m * level
+            m = RAISE_MULT[k - len(PREFLOP) - len(POST_BET)] if size is None else size
+            v = lo if RAISE_MULT[k - len(PREFLOP) - len(POST_BET)] is None else m * level
         return float(round(min(max(v, lo), hi), 2))
 
     def reasons(self, x: np.ndarray, a: int, n: int) -> list[dict]:

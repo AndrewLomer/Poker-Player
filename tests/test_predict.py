@@ -179,3 +179,25 @@ def test_predict_batch_matches_predict(predictor):
         assert all(np.isclose(a.action_probs[k], b.action_probs[k], atol=1e-5) for k in a.action_probs)
         assert [z["raise_to"] for z in a.sizes] == [z["raise_to"] for z in b.sizes]
         assert np.allclose([z["prob"] for z in a.sizes], [z["prob"] for z in b.sizes], atol=1e-5)
+
+
+@pytest.mark.skipif(not have_models or not (ROOT / "models/size_within_v1/quantiles.json").exists(),
+                    reason="trained models not present")
+def test_sampled_sizes_are_real_sizes_inside_the_bucket(predictor):
+    """mode='sample': the amount is a real size drawn from the chosen bucket; argmax / `sizes`: its median."""
+    from poker_player.sizing import size_bucket, SIZE_CLASSES
+    s = state(players=[{"stack": 300}] * 6,
+              actions=["p3 f", "p4 f", "p5 cbr 2.5", "p6 f", "p1 f", "p2 cc", "d db Qh7d2c", "p2 cc", "p5 cbr 3.5"])
+    rng = np.random.default_rng(0)
+    ds = predictor.predict_batch([s] * 400, mode="sample", rng=rng)
+    raises = [d for d in ds if d.action == "raise" and d.size_bucket not in ("all-in",)]
+    assert len(raises) > 20
+    for d in raises:
+        k = size_bucket(np.array([False]), np.array([d.amount]), np.array([d.amount]), np.array([3.5]),
+                        np.array([5.5 + 3.5]), np.array([False]))[0]
+        assert SIZE_CLASSES[k] == d.size_bucket or d.amount == d.legal["max_raise_to"]
+    big = {d.amount for d in raises if d.size_bucket == "raise 3.25x+"}
+    assert len(big) >= 3                                                       # not one fixed amount
+    shown = {z["bucket"]: z["raise_to"] for z in predictor.predict(s, mode="argmax").sizes}
+    med = predictor._within_value(SIZE_CLASSES.index("raise ~2-3x"), s.site, "flop", None)
+    assert 2.6 <= med <= 2.9 and shown["raise ~2-3x"] == pytest.approx(med * 3.5, abs=0.01)   # median real size

@@ -9,7 +9,7 @@ public cash data is far easier to get.
 ```bash
 conda env create -f environment.yml
 conda activate poker
-python scripts/download_models.py   # trained models (~100 MB) from the models-v5 GitHub release into models/
+python scripts/download_models.py   # trained models (~100 MB) from the models-v6 GitHub release into models/
 pytest
 ```
 
@@ -26,7 +26,7 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 101 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 102 tests should pass (API tests skip without models/).
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -542,4 +542,17 @@ From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
   49.4 vs 48.8, c-bet 65.1 vs 64.8, AF 2.27 vs 2.19. Largest gaps left: postflop raise size 2.70x vs 3.10x, preflop
   raises when unopened 15.0% vs 13.5%, loosest profiles still play tighter (VPIP 52% vs 61%), AF lower than the
   profiles' in every VPIP group.
+- Real sizes inside each size bucket (2026-12-09; scripts/build_size_within.py -> models/size_within_v1, models-v6).
+  Simulated postflop raises were too small (2.70x vs 3.10x): the API turned a bucket into ONE fixed size ('raise
+  3.25x+' -> always 4.0x; real ones average 4.8x at PS 100NL, ~5-6x overall with a long tail; '~2-3x' -> 2.5x vs real
+  2.72x; 'bet <40% pot' -> 0.33 vs real 0.26, why bets were a bit large). The size model itself is calibrated (test:
+  'raise 3.25x+' 27.9% predicted vs 27.5% actual). Fix: 100 real values per site x bucket x street (training rows
+  only, 1,200 decisions_v2 files; quantiles 0.005..0.995, real data points so round sizes keep their frequency;
+  fallback all sites but iPoker, whose unmarked all-ins inflate the big buckets, then postflop pooled). mode='sample'
+  draws one; argmax and the `sizes` list use the median; 'min' buckets stay the legal minimum. Predictor(size_within=
+  None) = old fixed sizes. 100k hands (reports/sim/ps_100nl_within, 37 min): postflop raise multiple 3.09x vs real
+  3.10x (was 2.70x), bet size 0.611 vs 0.596 pot (was 0.626), open size 3.36x vs 3.35x, 3-bet size 3.28x vs 3.31x; the
+  share of 'raise 3.25x+' among postflop raises also moved to 22.3% vs 23.2% real (was 18.9%). Other metrics unchanged
+  (VPIP 26.2 vs 26.4, PFR 14.5 vs 14.3, showdowns 17.4 vs 18.4%). Largest gaps now: preflop raises when unopened 15.1%
+  vs 13.5%, limp 9.7 vs 10.7%, min-open 9.1 vs 10.0%, all-in share 5.3 vs 4.9%.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).
