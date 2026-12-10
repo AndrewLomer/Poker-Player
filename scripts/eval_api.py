@@ -188,14 +188,14 @@ def main() -> None:
     a = ap.parse_args()
     t0 = time.time()
     P = Predictor(traj=a.traj, traj_preflop=a.traj) if a.traj else Predictor()
-    orig = P.features
+    orig = P.features_batch                     # predict() builds features through features_batch
 
-    def feats(s):
-        res = orig(s)
-        P._last_x, P._last_row = res[0], res[1]
+    def feats(states):
+        res = orig(states)
+        P._last_x, P._last_row = res[0][-1:], res[1][-1]
         return res
 
-    P.features = feats
+    P.features_batch = feats
     rows = []
     folders = sorted(Path(f).name for f in glob.glob(str(ROOT / "data/raw/handhq/*")) if Path(f).name.split("-")[0] in a.sites)
     for folder in folders:

@@ -9,8 +9,8 @@
 #   rebuilt here with the same sites; traj_all is replaced by traj_all2 (= traj_all plus size fields, otherwise
 #   identical; checked 2026-12-08). The new fields are only read with --sizes (traj_v9_sizes).
 # - GPU training (torch) is not deterministic, so neural models come out close to, not equal to, the shipped ones.
-# Time on the original machine (8-core CPU, 1 GPU, 64 GB RAM): roughly 30-35 hours in all, most of it data builds
-# and the card model chain. Disk: about 215 GB under data/processed.
+# Time on the original machine (8-core CPU, 1 GPU, 64 GB RAM): about 12.5 hours (2026-12-10 run), 7.6 h of it the
+# card model chain. Disk: about 215 GB under data/processed. Peak RAM ~19 GB (policy step).
 #
 # Values in {braces} are vars; override them with --var name=value (e.g. --var models=models_repro to keep the
 # shipped models). Scripts also write reports under reports/, which a rerun overwrites.
@@ -39,7 +39,7 @@ stages:
 
   - name: seq_tokens                     # last 24 action tokens per decision, aligned with features_v4
     script: build_seq_tokens.py
-    args: {input: "{data}/decisions_v2", features: "{data}/features_v4", workers: 8}
+    args: {input: "{data}/decisions_v2", features: "{data}/features_v4", max-train: 100000000, workers: 8}
     outputs: ["{data}/features_v4/tokens.json"]
 
   - name: sizing_stats                   # sizing tendencies from earlier hands only

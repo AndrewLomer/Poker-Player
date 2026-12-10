@@ -33,9 +33,10 @@ python scripts/train.py configs/v0.1.yaml --var models=models_repro --force   # 
 python scripts/train.py configs/smoke.yaml            # whole chain on one folder with tiny runs (~10 min)
 ```
 
-Needs the raw data in data/raw/handhq (docs/data.md), ~215 GB of disk for data/processed and roughly 30-35 hours on an 8-core CPU
-with one GPU. Settings are the ones recorded in each released model's meta.json. Not bit-exact: GPU training is not
-deterministic, and the card model's first fine-tunes were trained on older builds of the trajectory data.
+Needs the raw data in data/raw/handhq (docs/data.md), ~215 GB of disk for data/processed and about 12.5 hours on this
+machine (8-core CPU, one GPU, 2026-12-10 run; the card-model chain is 7.6 h of it). Settings are the ones recorded in each
+released model's meta.json. Not bit-exact (GPU training is not deterministic), but the full rebuild reproduced every
+released model's test metrics to 3-4 decimals or exactly (notes: "Full rebuild").
 
 ## Documentation (v0.1)
 
@@ -626,7 +627,19 @@ The rest of this README is the project's working notes (decisions, experiments, 
   (small data); sizing_cards_probe.py now writes the meta.json CardSizer reads (models/sizing_cards_v1's was written
   by hand); build_size_within.py got --input. Not bit-exact: traj_v4..v8_all were trained on traj_full / traj_all
   built by older code (rebuilt here from current code; traj_all2 = traj_all + size fields) and GPU training is not
-  deterministic. The full rebuild has not been run (~30-35 h).
+  deterministic.
+- Full rebuild (task 6.5, 2026-12-10): ran configs/v0.1.yaml end to end into data/rebuild (215 GB processed, ~12.5 h).
+  Same as shipped: decisions_v2 (36,210 files), features_v4 test split byte-identical, all card/sizing/traj datasets
+  same rows and columns; main test logloss 0.622838 / accuracy 0.725458 / best iteration 686 exactly; sizing_v2 all
+  14 metrics exactly; cards_v2, sizing_cards_post_v1, population_v1.json and size_within_v1 exactly; seq_B2 test
+  0.621823 (same), diff vs main -0.00101; policy_v4 val nll 0.9727679 (same); sizing_cards_v1 0.930 -> 0.910 (same);
+  traj_v4..v9 info gained within 0.0002 nats (v9 1.4046 vs 1.4048). End to end through Predictor (eval_api.py, one
+  file per folder): API action loss 0.6374 vs 0.6374, size 0.9114 vs 0.9114, with hero cards 0.5250 vs 0.5249.
+  Found and fixed: seq_tokens defaulted to --max-train 40M, so seq_B2 first trained on 40M rows (test 0.62327);
+  the config now builds 100M and train_seq.py stops if asked for rows the tokens do not cover. eval_api.py had been
+  broken since predict() moved to features_batch (AttributeError _last_x); its hook is now on features_batch.
+  The watchdog killed the run once in the policy step (MemAvailable 1.99 GB; peak RSS 18.6 GB); it then passed with
+  MIN_GB=1. Retraining does not regenerate the leak-check section of reports/sizing/sizing_v2.md (separate script).
 - Disk cleanup 2 (2026-12-10, 128 GB): deleted data/processed/features_v2, features_v3 (iPoker leak), sizing_v1,
   cards_v1, cards_v1_all, cards_v1_preflop, decisions (v1) and traj_v1; nothing current reads them. data/processed is
   now 191 GB = exactly what configs/v0.1.yaml builds, minus traj_full (22 GB, rebuilt on demand). Default --data /

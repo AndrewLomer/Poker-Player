@@ -38,6 +38,9 @@ class Store:
         rows = meta["rows"][split]
         tok_rows = (root / f"{split}.tok.i8").stat().st_size // (L * 4)
         self.start = start
+        if n and start + n > tok_rows:                     # tokens are built for a prefix (build_seq_tokens --max-train)
+            raise SystemExit(f"{split}: asked for rows {start:,}..{start + n:,} but tokens exist for {tok_rows:,} "
+                             f"rows; rebuild them with build_seq_tokens.py --max-train {start + n}")
         self.n = min(n or rows, rows - start, tok_rows - start)
         self.end = start + self.n
         self.X = np.memmap(root / f"{split}.X.f32", np.float32, "r", shape=(rows, self.k))
