@@ -79,7 +79,7 @@ def scores(P, y) -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--data", default="data/processed/sizing_v1")
+    ap.add_argument("--data", default="data/processed/sizing_v2")
     ap.add_argument("--max-rows", type=int, default=6_000_000)
     ap.add_argument("--val-rows", type=int, default=1_000_000)
     ap.add_argument("--rounds", type=int, default=3000)

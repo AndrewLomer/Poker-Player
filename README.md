@@ -33,7 +33,7 @@ python scripts/train.py configs/v0.1.yaml --var models=models_repro --force   # 
 python scripts/train.py configs/smoke.yaml            # whole chain on one folder with tiny runs (~10 min)
 ```
 
-Needs the raw data in data/raw/handhq (docs/data.md), ~300 GB of disk and roughly 30-35 hours on an 8-core CPU
+Needs the raw data in data/raw/handhq (docs/data.md), ~215 GB of disk for data/processed and roughly 30-35 hours on an 8-core CPU
 with one GPU. Settings are the ones recorded in each released model's meta.json. Not bit-exact: GPU training is not
 deterministic, and the card model's first fine-tunes were trained on older builds of the trajectory data.
 
@@ -627,4 +627,10 @@ The rest of this README is the project's working notes (decisions, experiments, 
   by hand); build_size_within.py got --input. Not bit-exact: traj_v4..v8_all were trained on traj_full / traj_all
   built by older code (rebuilt here from current code; traj_all2 = traj_all + size fields) and GPU training is not
   deterministic. The full rebuild has not been run (~30-35 h).
+- Disk cleanup 2 (2026-12-10, 128 GB): deleted data/processed/features_v2, features_v3 (iPoker leak), sizing_v1,
+  cards_v1, cards_v1_all, cards_v1_preflop, decisions (v1) and traj_v1; nothing current reads them. data/processed is
+  now 191 GB = exactly what configs/v0.1.yaml builds, minus traj_full (22 GB, rebuilt on demand). Default --data /
+  --features of train_main, train_sizing, train_cards, train_traj now point at current datasets. fit_selection.py
+  (an abandoned approach) still defaults to cards_v1 / cards_v1_all: rebuild them with build_card_data.py to rerun it.
+  The Linux disk is a file on C: (ext4.vhdx), which does not shrink by itself.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

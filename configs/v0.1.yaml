@@ -10,7 +10,7 @@
 #   identical; checked 2026-12-08). The new fields are only read with --sizes (traj_v9_sizes).
 # - GPU training (torch) is not deterministic, so neural models come out close to, not equal to, the shipped ones.
 # Time on the original machine (8-core CPU, 1 GPU, 64 GB RAM): roughly 30-35 hours in all, most of it data builds
-# and the card model chain. Disk: about 300 GB under data/processed.
+# and the card model chain. Disk: about 215 GB under data/processed.
 #
 # Values in {braces} are vars; override them with --var name=value (e.g. --var models=models_repro to keep the
 # shipped models). Scripts also write reports under reports/, which a rerun overwrites.

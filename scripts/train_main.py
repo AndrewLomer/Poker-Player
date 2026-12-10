@@ -80,7 +80,7 @@ def table_baseline(key_tr, y_tr, key_te) -> np.ndarray:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--features", default="data/processed/features_v2")
+    ap.add_argument("--features", default="data/processed/features_v4")
     ap.add_argument("--max-rows", type=int, default=3_000_000, help="train rows to use (0 = all)")
     ap.add_argument("--val-rows", type=int, default=2_000_000)
     ap.add_argument("--test-rows", type=int, default=5_000_000)

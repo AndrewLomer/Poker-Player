@@ -274,7 +274,7 @@ def logloss(p, y):
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--data", default="data/processed/traj_v1")
+    ap.add_argument("--data", default="data/processed/traj_all2")
     ap.add_argument("--main", default="models/main")
     ap.add_argument("--out", default="models/traj_v1")
     ap.add_argument("--max-traj", type=int, default=4_000_000)

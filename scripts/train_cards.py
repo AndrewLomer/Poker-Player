@@ -87,7 +87,7 @@ def predict(model, prep, d, dev, bs=65536, act=None) -> np.ndarray:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--data", default="data/processed/cards_v1")
+    ap.add_argument("--data", default="data/processed/cards_v2")
     ap.add_argument("--out", default="models/cards_v1")
     ap.add_argument("--max-rows", type=int, default=0, help="train rows to use (0 = all)")
     ap.add_argument("--epochs", type=int, default=8)
