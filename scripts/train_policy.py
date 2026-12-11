@@ -90,16 +90,38 @@ class MonotoneFold:
         return F.relu(fold[:, self.i] - cm[:, self.j]).mean()
 
 
-def load(root: Path, split: str, k: int, n: int) -> dict:
-    d = {"X": np.fromfile(root / f"{split}.X.f32", np.float32).reshape(n, k),
-         "y": np.fromfile(root / f"{split}.y.i8", np.int8).astype(np.int64),
-         "cls": np.fromfile(root / f"{split}.cls.i16", np.int16).astype(np.int64),
-         "act": np.fromfile(root / f"{split}.act.i8", np.int8).astype(np.int64),
+def _raw(root: Path, split: str, k: int, n: int) -> tuple[dict, np.ndarray]:
+    """Memory-mapped arrays of one split and the mask of rows to use (--first-only: a player's first preflop
+    decision, the only place where the prior is the dealing odds)."""
+    d = {"X": np.memmap(root / f"{split}.X.f32", np.float32, mode="r", shape=(n, k)),
+         "y": np.fromfile(root / f"{split}.y.i8", np.int8),
+         "cls": np.fromfile(root / f"{split}.cls.i16", np.int16),
+         "act": np.fromfile(root / f"{split}.act.i8", np.int8),
          "allin": np.fromfile(root / f"{split}.allin.i8", np.int8)}
-    if FIRST_ONLY["on"]:  # player's first preflop decision: only there is the prior the dealing odds
-        m = d["X"][:, FIRST_ONLY["col"]] == 0
-        d = {kk: v[m] for kk, v in d.items()}
-    return d
+    m = d["X"][:, FIRST_ONLY["col"]] == 0 if FIRST_ONLY["on"] else np.ones(n, bool)
+    return d, m
+
+
+def gather(parts: list[tuple[dict, np.ndarray]], chunk=1_000_000) -> dict:
+    """Concatenate the masked rows of several splits into fresh arrays, copying X in chunks, so RAM holds only the
+    result (reading whole files and concatenating peaked at ~19 GB RSS and was killed at 23 GB)."""
+    sizes = [int(m.sum()) for _, m in parts]
+    k = parts[0][0]["X"].shape[1]
+    out = {"X": np.empty((sum(sizes), k), np.float32)}
+    at = 0
+    for (d, m), size in zip(parts, sizes):
+        for i in range(0, len(m), chunk):
+            mm = m[i:i + chunk]
+            c = int(mm.sum())
+            out["X"][at:at + c] = d["X"][i:i + chunk][mm]
+            at += c
+    for kk, dt in (("y", np.int64), ("cls", np.int64), ("act", np.int64), ("allin", np.int8)):
+        out[kk] = np.concatenate([d[kk][m] for d, m in parts]).astype(dt)
+    return out
+
+
+def load(root: Path, split: str, k: int, n: int) -> dict:
+    return gather([_raw(root, split, k, n)])
 
 
 def to_gpu(d: dict, prep: Prep, cols, dev, chunk=2_000_000) -> dict:
@@ -169,14 +191,14 @@ def main() -> None:
         """All rows of --data, or (with --shown-data) every shown row of the full card data plus the
         hidden rows of --data weighted by (all files / files in --data): an unbiased estimate of the
         full likelihood, since --data is a random sample of files."""
-        d = load(root, split, k, meta["rows"][split])
         if not args.shown_data:
-            return d
+            return load(root, split, k, meta["rows"][split])
         sm = json.loads((Path(args.shown_data) / "meta.json").read_text())
-        sd = load(Path(args.shown_data), split, k, sm["rows"][split])
-        hid = d["cls"] < 0
-        out = {kk: np.concatenate([sd[kk], d[kk][hid]]) for kk in d}
-        out["w"] = np.concatenate([np.ones(len(sd["y"]), np.float32),
+        sd, sm_mask = _raw(Path(args.shown_data), split, k, sm["rows"][split])
+        d, m = _raw(root, split, k, meta["rows"][split])
+        hid = m & (d["cls"] < 0)
+        out = gather([(sd, sm_mask), (d, hid)])
+        out["w"] = np.concatenate([np.ones(int(sm_mask.sum()), np.float32),
                                    np.full(int(hid.sum()), sm["files"] / meta["files"], np.float32)])
         return out
 
