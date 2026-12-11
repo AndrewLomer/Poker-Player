@@ -57,7 +57,7 @@ The rest of this README is the project's working notes (decisions, experiments, 
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 108 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 110 tests should pass (API tests skip without models/).
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -111,7 +111,7 @@ The rest of this README is the project's working notes (decisions, experiments, 
   (configs/v0.1.yaml), models shipped as a tar.gz on GitHub releases with a SHA256 check (scripts/download_models.py).
 
 ## Status / next
-- Done: decisions_v2 for all folders (292.7M decisions, 35.6M hands, 199 bad hands);
+- Done: decisions_v2 for all folders (292.7M decisions, 36.0M hands, 199 bad hands);
   `scripts/build_features.py` -> `data/processed/features_v2/` (float32 on disk, 37 GB; train 202.9M,
   val 4.1M, test 4.0M rows); main model trained on 30M train rows -> `models/main/`
   (test log loss 0.6596, acc 72.1%; lookup-table baseline 0.7314). 10M rows gave 0.6608.
@@ -646,4 +646,13 @@ The rest of this README is the project's working notes (decisions, experiments, 
   --features of train_main, train_sizing, train_cards, train_traj now point at current datasets. fit_selection.py
   (an abandoned approach) still defaults to cards_v1 / cards_v1_all: rebuild them with build_card_data.py to rerun it.
   The Linux disk is a file on C: (ext4.vhdx), which does not shrink by itself.
+- Raw hand checks (task 3.3, 2026-12-11; scripts/check_hands.py -> reports/checks/hand_checks.md, all 36,015,442
+  hands in 2.5 min, own line parser): chips balance on every hand of every site (pot from blinds/antes/actions minus
+  the uncalled bet minus `winnings` = rake, never negative, <= $3, ABS/PTY $3.50; 4 PTY split pots above); all 5.1M
+  Ongame finishing stacks match; no duplicate hand ids and no duplicate hands with a board. The hand count is 36.0M
+  (earlier notes said 35.6M: typo). FOUND: 2.9% of hands have a live posted blind written as a negative blind
+  (-1.00); pokerkit reads -x as a post of x, but replay_hand used the raw value, so in decisions_v2 those hands (4.1%
+  of decisions) have the pot 2 x post too small, and the poster's to-call / stack are off (0.9% of decisions; a
+  poster's check of his option became a 2 bb call). The uncalled part must be computed from live chips only (a dead
+  SB post is in antes). replay_hand fixed (tests/test_replay.py); processed data and v0.1 models predate the fix.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

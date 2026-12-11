@@ -106,3 +106,29 @@ def test_history_distinguishes_check_and_call():
     )
     assert rows[3]["history"] == "BTN:C SB:C BB:X /"
     assert rows[5]["history"] == "BTN:C SB:C BB:X / SB:X BB:B2.0"
+
+
+def test_posted_blind_is_live():
+    # PS 100NL, ps NLH handhq_111 hand 144 (60044180812): CO (p5) posts 1 bb to join (written -1.00), HJ opens to 4,
+    # all fold. Winnings 3.50 = SB 0.5 + BB 1 + CO's post 1 + HJ's 4 called up to 1.
+    rows = replay_hand(
+        actions=[f"d dh p{i} ????" for i in range(1, 7)] + ["p3 f", "p4 cbr 4", "p5 f", "p6 f", "p1 f", "p2 f"],
+        starting_stacks=[20.40, 101.50, 63.85, 103.40, 38.80, 259.05],
+        blinds_or_straddles=[0.50, 1.00, 0, 0, -1.00, 0],
+    )
+    assert rows[0]["pot_bb"] == 2.5                     # UTG sees SB + BB + the post
+    co = rows[2]
+    assert co["position"] == "CO" and co["pot_bb"] == 6.5
+    assert co["to_call_bb"] == 3.0 and co["stack_bb"] == 37.8
+
+
+def test_dead_small_blind_post_is_not_live():
+    # A dead SB (antes) plus a live BB post: the poster checks his option for 0 more chips.
+    rows = replay_hand(
+        actions=[f"d dh p{i} ????" for i in range(1, 6)] + ["p3 f", "p4 cc", "p5 f", "p1 cc", "p2 cc"],
+        starting_stacks=[100] * 5,
+        blinds_or_straddles=[0.5, 1, 0, -1, 0],
+        antes=[0, 0, 0, 0.5, 0],
+    )
+    p4 = rows[1]
+    assert p4["to_call_bb"] == 0.0 and p4["action"] == "check" and p4["pot_bb"] == 3.0

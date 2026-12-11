@@ -24,7 +24,7 @@ live play (see the model card).
 
 ## What is in it
 
-- 36,210 `.phhs` files (PHH format) holding about 35.6M hands, July 1–26 2009.
+- 36,210 `.phhs` files (PHH format) holding 36,015,442 hands, July 1–26 2009.
 - No-Limit Hold'em cash games, 25NL to 1000NL. The big blind in dollars is stakes / 100, so 100NL is $0.50/$1.
 - 39 site × stakes folders: `data/raw/handhq/<SITE>-<dates>_<stakes>NLH_OBFU/`.
 
@@ -48,8 +48,8 @@ The project never sees or stores real names. Simulated hands use made-up names l
 ## Filtering (task 2.6)
 
 - Only the HandHQ NLHE cash files are used. All files in the subset are NLHE cash.
-- Replay drops hands it cannot replay legally: 199 of 35.6M.
-- Not done: no search for duplicate hands across files.
+- Replay drops hands it cannot replay legally: 199 of 36.0M.
+- No duplicate hands (checked 2026-12-11, `scripts/check_hands.py`; see Validation).
 - Instead of a fixed 1M-hand prototype sample, every script takes a file sample, e.g. `--files` or `--limit-files`.
 
 ## Splits
@@ -127,9 +127,22 @@ blinds (`_bb`).
 - Exact chip arithmetic (Decimal) in the API replay and the simulator. With floats, an all-in player kept 3.6e-15
   chips and stayed in the betting.
 - Showdown visibility per site was measured (table above), so that the card model's likelihood fits each site.
+- Chips on real hands (2026-12-11, `scripts/check_hands.py` -> reports/checks/hand_checks.md, all 36,015,442 hands,
+  2.5 min): the pot built from blinds, antes and actions, minus the uncalled bet, minus the recorded `winnings`
+  leaves a rake that is never negative (no hand pays out more than went in, on any site) and at most $3 (ABS/PTY
+  $3.50; 4 PTY hands above, split pots). Rake is 0 in 42-57% of hands (no flop, no drop) and a median 4.6-5.0% of
+  raked pots; ABS and PTY take more from small pots (ABS ~$0.50 + 5%, PTY 15%). Ongame also records finishing
+  stacks: all 5.1M equal start - chips put in + winnings.
+- Duplicates: no hand id appears twice within a site, and no hand that reached a flop appears twice (same players,
+  stacks, actions, table, time) within or across sites. Preflop-only hands do repeat by chance, mostly on iPoker
+  (no stacks, one table name, coarse clock): different hand ids, not copies.
+- Posted blinds (found by the chip check): 2.9% of hands have a player posting a blind to join the game, written as a
+  negative blind (`-1.00` = a live post of 1 bb; a dead small blind posted with it is in `antes`). pokerkit reads it
+  that way; `replay_hand` used the raw negative value, so in decisions_v2 those hands (4.1% of decisions) have the
+  pot 2 x the post too small on every decision, and the poster's to-call and stack off by the same amount (0.9% of
+  decisions; a poster checking his option is recorded as a call of 2 bb). Fixed in `replay_hand` 2026-12-11
+  (tests/test_replay.py); the processed data and released models were built before the fix.
 
 **Not done:**
-- A chip-conservation check on real hands.
 - Detecting disconnects and sit-outs. They appear only as folds or missing hands, which also shortens measured
   session lengths.
-- Duplicate-hand detection.

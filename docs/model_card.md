@@ -36,7 +36,7 @@ optimal (GTO). See [spec.md](spec.md).
 
 ## Data
 
-About 35.6M anonymised hands from the HandHQ subset of "A Dataset of Poker Hand Histories" (Juho Kim, Zenodo,
+About 36.0M anonymised hands from the HandHQ subset of "A Dataset of Poker Hand Histories" (Juho Kim, Zenodo,
 CC BY 4.0):
 - July 2009, 6 sites, 25NL to 1000NL;
 - split by player and date, so test players and test dates are unseen;
@@ -76,6 +76,10 @@ Details are in [metrics.md](metrics.md).
     explicit rules: preflop fold rates never increase with hand strength, and the river follows the showdown order.
 - **iPoker has no stack sizes.** Probabilities there ignore stacks, and the size of an all-in is unknown. Real iPoker
   all-ins are not marked in the data, which inflates its big raise sizes.
+- **Posted blinds in training data.** In 2.9% of hands a player posts a blind to join the game. The data build read
+  these posts with the wrong sign, so in those hands (4.1% of training decisions) the pot is about 2 bb too small and
+  the poster's call amount and stack are off. Fixed in the replay code on 2026-12-11; the v0.1 models were trained
+  before the fix ([data.md](data.md), Validation).
 - **Players with no history.** The neural and LightGBM models disagree more on single spots, though both fit real
   history-free rows equally well. Pass real player statistics where they are known.
 - **Weakest spots:**

@@ -86,7 +86,9 @@ def replay_hand(
     """Return one dict per player decision, describing the state BEFORE it."""
     n = len(starting_stacks)
     stacks = [float(s) for s in starting_stacks]
-    blinds = _as_list(blinds_or_straddles, n)
+    # A negative blind is a live post by a player joining or returning to the table (HandHQ; pokerkit posts -x as a
+    # bet of x). A dead small blind posted with it is in antes. ~3% of hands have one.
+    blinds = [abs(b) for b in _as_list(blinds_or_straddles, n)]
     antes = _as_list(antes, n)
     players = list(players) if players else [f"p{i + 1}" for i in range(n)]
     labels = position_labels(n)
