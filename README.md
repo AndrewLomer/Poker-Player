@@ -19,7 +19,8 @@ pytest
 
 ```bash
 python -m poker_player.cli predict --players 6 --stakes 100NLH --actions "p3 f, p4 f, p5 cbr 3" --hero AhKd
-python -m poker_player.cli play     # interactive
+python -m poker_player.cli predict ... --explain --vs-hands AsKd,7c2d   # what changes the decision (what-ifs)
+python -m poker_player.cli play     # interactive ('why' = what-ifs for the current spot)
 ```
 
 From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
@@ -727,6 +728,18 @@ The rest of this README is the project's working notes (decisions, experiments, 
   every checked spot); PS flop c-bets 90% whole bb (unrounded 4%; real 91%). Test:
   test_sampled_amounts_are_rounded_like_real_ones. The simulator picks it up; not rerun (bucket mix unchanged, mean
   sizes move by < 0.5 bb rounding).
+- Explainability (task 7.5, 2026-12-12; poker_player/explain.py, CLI `predict --explain [--vs-hands ...]` and
+  play `why [hands]`, tests/test_explain.py). What-ifs through the model that actually decides (card model with
+  hero cards, neural main without; the old `reasons` are LightGBM SHAP, only approximate for those): one input
+  changed at a time: cards removed / other hands, the acting player as a new player or one of four illustrative
+  types (tight/loose x aggressive/passive, hands_seen 500), opponents unknown / all one type, everyone 30 or 200 bb,
+  the bet faced halved / doubled (dropped when illegal), 25NL / 400NL. Shows the change in fold / call / raise and
+  the share of decisions that move (total variation). ~0.7 s per spot. Global view: scripts/explain_importance.py
+  -> reports/eval/explain (2,000 test decisions, 500 per street, 8 min): mean share of decisions moved, all streets:
+  cards 19.9% (preflop 37.6%, selected showdown sample, n 619), bet faced x2 12.2%, the player's own stats 8.9%
+  (preflop 16.2%, postflop 6-7%), stacks -> 100 bb 1.4%, opponents' stats 1.0%, 25NL <-> 400NL 0.8%. So the model
+  mostly reads the player's own tendencies and the bet size, and barely the opponents' stats or the stakes (why
+  not checked; stacks move little partly because most real stacks are near 100 bb already).
 - GitHub test runs (task 0.6, 2026-12-12): .github/workflows/tests.yml runs pytest on every push to main and every pull
   request (also by hand: Actions tab -> tests -> Run workflow). Ubuntu, Python 3.12, CPU-only torch, packages pinned
   in requirements-ci.txt to this machine's versions; models from the release in download_models.py, cached per release.

@@ -23,6 +23,7 @@ import json
 import sys
 from collections import Counter
 
+from poker_player.explain import explain, format_explain
 from poker_player.features import SITES, STAKES
 from poker_player.predict import GameState, Predictor
 
@@ -87,13 +88,25 @@ def cmd_predict(a, P: Predictor) -> int:
                 print(f"  {act:<6} {'' if amt is None else f'{amt:g}':<8} {n / a.samples:6.1%} {_bar(n / a.samples)}")
         return 0
     d = P.predict(s, mode=a.mode, seed=a.seed, n_reasons=a.reasons)
+    if a.explain:
+        e = explain(P, s, vs_hands=_hands(a.vs_hands))
+        if a.json:
+            print(json.dumps({"decision": d.model_dump(), "explain": e}, indent=2))
+        else:
+            print(format_decision(d, a.reasons > 0) + "\n\n" + format_explain(e))
+        return 0
     print(d.model_dump_json(indent=2) if a.json else format_decision(d, a.reasons > 0))
     return 0
+
+
+def _hands(text) -> list[str]:
+    return [h.strip() for h in (text or "").replace(" ", ",").split(",") if h.strip()]
 
 
 HELP = """  ?            predict for the player to act       a          let the model act (sampled) and add it
   pN f|cc|cbr X  add an action                       d db Xx..  deal board cards
   hero AhKd    hole cards of the player to act (cleared after each action; 'hero -' to clear)
+  why [AsKd 7c2d]  what changes the decision (what-ifs; optional hands to compare)
   undo         remove the last action                show       list actions        reset   new hand
   argmax|sample  prediction mode                    help       this text           quit"""
 
@@ -144,6 +157,11 @@ def cmd_play(a, P: Predictor) -> int:
                 h = None if len(cmd) < 2 or cmd[1] == "-" else cmd[1]
                 GameState(**base, actions=acts, hero_cards=h)           # validate first
                 hero = h
+            elif cmd[0] == "why":
+                st = GameState(**base, actions=acts, hero_cards=hero)
+                for h in cmd[1:]:
+                    GameState(**base, actions=acts, hero_cards=h)       # validate the comparison hands
+                print(format_explain(explain(P, st, vs_hands=cmd[1:])))
             elif cmd[0] in ("?", "a"):
                 d = P.predict(GameState(**base, actions=acts, hero_cards=hero), mode=mode, n_reasons=a.reasons)
                 print(format_decision(d, a.reasons > 0))
@@ -189,6 +207,9 @@ def main(argv=None) -> int:
     p.add_argument("--json", action="store_true", help="print the Decision as JSON")
     p.add_argument("--samples", type=int, default=0, help="sample N decisions and show frequencies")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--explain", action="store_true",
+                   help="also show what-ifs: how the decision changes with cards, player types, stacks, bet, stakes")
+    p.add_argument("--vs-hands", help="with --explain: other hands to compare, e.g. AsKd,7c2d")
     sub.add_parser("play", parents=[common], help="interactive: build a hand step by step")
     a = ap.parse_args(argv)
     if a.cmd == "play" and a.mode == "argmax" and "--mode" not in (argv or sys.argv):

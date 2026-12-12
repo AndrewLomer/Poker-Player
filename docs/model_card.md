@@ -89,9 +89,12 @@ Details are in [metrics.md](metrics.md).
   - heads-up button play;
   - river sizes: loss 1.23, exact bucket 50%.
 - **Reasons.** They come from SHAP on the LightGBM model, so they only approximately explain the neural model's
-  probabilities.
+  probabilities. `--explain` (CLI) instead shows what-ifs through the model that decides: cards, player types,
+  stacks, the bet faced, stakes. On real test spots the decision depends most on the player's cards, the bet faced
+  and the player's own stats, and very little on opponents' stats or the stakes (reports/eval/explain).
 - **Design choice.** Folding when checking is free gets probability 0. Real players did it 4 times in 8,570 such spots.
-- **Not tested.** No human blind test yet (task 7.4). Per-player imitation is not scored.
+- **Not tested.** The human blind test tool is built (scripts/review_hands.py, task 7.4) but no results yet.
+  Per-player imitation is not scored.
 
 ## Ethics and privacy
 

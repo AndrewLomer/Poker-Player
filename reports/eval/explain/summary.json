@@ -1,0 +1,128 @@
+{
+ "mean": {
+  "preflop": {
+   "your stats": 0.1615428446,
+   "opponents' stats": 0.0117169234,
+   "stacks": 0.0094295473,
+   "bet faced x2": 0.1046981685,
+   "stakes": 0.0086247369,
+   "cards": 0.3758260356
+  },
+  "flop": {
+   "your stats": 0.071945818,
+   "opponents' stats": 0.0104822561,
+   "stacks": 0.0133856025,
+   "bet faced x2": 0.1209807062,
+   "stakes": 0.0081985492,
+   "cards": 0.2123610609
+  },
+  "turn": {
+   "your stats": 0.0591959068,
+   "opponents' stats": 0.0097011687,
+   "stacks": 0.0199424623,
+   "bet faced x2": 0.1444900024,
+   "stakes": 0.0078131937,
+   "cards": 0.1650860613
+  },
+  "river": {
+   "your stats": 0.0613914086,
+   "opponents' stats": 0.0093190439,
+   "stacks": 0.0146294428,
+   "bet faced x2": 0.1262122718,
+   "stakes": 0.0067544582,
+   "cards": 0.1916620973
+  },
+  "all": {
+   "your stats": 0.0885189945,
+   "opponents' stats": 0.010304848,
+   "stacks": 0.0143381446,
+   "bet faced x2": 0.1222331683,
+   "stakes": 0.0078477345,
+   "cards": 0.1985076918
+  }
+ },
+ "over_10pct": {
+  "preflop": {
+   "your stats": 0.726,
+   "opponents' stats": 0.0,
+   "stacks": 0.012,
+   "bet faced x2": 0.3279569892,
+   "stakes": 0.0,
+   "cards": 0.8157894737
+  },
+  "flop": {
+   "your stats": 0.244,
+   "opponents' stats": 0.0,
+   "stacks": 0.0240963855,
+   "bet faced x2": 0.6878612717,
+   "stakes": 0.0,
+   "cards": 0.6018518519
+  },
+  "turn": {
+   "your stats": 0.206,
+   "opponents' stats": 0.0,
+   "stacks": 0.0342052314,
+   "bet faced x2": 0.7925925926,
+   "stakes": 0.0,
+   "cards": 0.6063829787
+  },
+  "river": {
+   "your stats": 0.204,
+   "opponents' stats": 0.0,
+   "stacks": 0.0264227642,
+   "bet faced x2": 0.6638655462,
+   "stakes": 0.0,
+   "cards": 0.7087719298
+  },
+  "all": {
+   "your stats": 0.345,
+   "opponents' stats": 0.0,
+   "stacks": 0.0241570206,
+   "bet faced x2": 0.5970636215,
+   "stakes": 0.0,
+   "cards": 0.6655896607
+  }
+ },
+ "n": {
+  "preflop": {
+   "your stats": 500,
+   "opponents' stats": 500,
+   "stacks": 500,
+   "bet faced x2": 186,
+   "stakes": 500,
+   "cards": 38
+  },
+  "flop": {
+   "your stats": 500,
+   "opponents' stats": 500,
+   "stacks": 498,
+   "bet faced x2": 173,
+   "stakes": 500,
+   "cards": 108
+  },
+  "turn": {
+   "your stats": 500,
+   "opponents' stats": 500,
+   "stacks": 497,
+   "bet faced x2": 135,
+   "stakes": 500,
+   "cards": 188
+  },
+  "river": {
+   "your stats": 500,
+   "opponents' stats": 500,
+   "stacks": 492,
+   "bet faced x2": 119,
+   "stakes": 500,
+   "cards": 285
+  },
+  "all": {
+   "your stats": 2000,
+   "opponents' stats": 2000,
+   "stacks": 1987,
+   "bet faced x2": 613,
+   "stakes": 2000,
+   "cards": 619
+  }
+ }
+}
