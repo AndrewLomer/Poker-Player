@@ -50,7 +50,8 @@ from poker_player.features import (PLAYER_STATS, SITES, STAKES, build_features)
 from poker_player.models import (ROOT, CardSizer, MainModel, Policy, PostCardSizer, SeqMainModel, SizeModel,
                                  TrajModel)
 from poker_player.replay import replay_hand
-from poker_player.sizing import ALLIN, CONTEXTS, POST_BET, PREFLOP, SIZE_CLASSES, context
+from poker_player.sizing import (ALLIN, BET_EDGES, CONTEXTS, POST_BET, PRE_EDGES, PREFLOP, RAISE_EDGES,
+                                  SIZE_CLASSES, context)
 
 CARD = r"[2-9TJQKA][cdhs]"
 SIZE_STATS = ["open_mult", "open_min_rate", "reraise_mult", "bet_frac", "postflop_raise_mult", "allin_rate"]
@@ -155,22 +156,36 @@ def _stacks(s: "GameState") -> list[float]:
     return [UNKNOWN_STACK * s.big_blind if p.stack is None else p.stack for p in s.players]
 
 
+def _bucket_of(k: int, to: float, level: float, pot: float, put_in: float) -> int:
+    """Size bucket of raise-to amount `to` in bucket k's context (same edges as sizing.size_bucket)."""
+    if k < len(PREFLOP):
+        return int(np.searchsorted(PRE_EDGES, to / level, side="right")) if level > 0 else -1
+    if k < len(PREFLOP) + len(POST_BET):
+        return len(PREFLOP) + int(np.searchsorted(BET_EDGES, (to - put_in) / pot, side="right")) if pot > 0 else -1
+    return len(PREFLOP) + len(POST_BET) + int(np.searchsorted(RAISE_EDGES, to / level, side="right")) \
+        if level > 0 else -1
+
+
 class Predictor:
     def __init__(self, main="models/main", main_net="models/seq_B2", policy="models/policy_v4",
                  sizing="models/sizing_v2", card_sizing="models/sizing_cards_v1",
                  post_card_sizing="models/sizing_cards_post_v1",
                  traj="models/traj_v9_sizes", traj_preflop="models/traj_v9_sizes",
-                 population="models/population_v1.json", size_within="models/size_within_v1", device=None):
+                 population="models/population_v1.json", size_within="models/size_within_v1",
+                 size_rounding="poker_player/size_rounding.json", device=None):
         """main_net: neural main model for actions without hero_cards (None or missing files: LightGBM main; the
         LightGBM main model is still the card models' offset and gives the reasons).
         traj / traj_preflop: whole-hand latent-card policies used for actions with hero_cards postflop / preflop;
         None (or missing files) falls back to policy (preflop, + premium rule) and the main model postflop.
         size_within: real sizes inside each size bucket (scripts/build_size_within.py): the raise-to amount of the
         chosen bucket is a real size drawn from it in mode='sample', its median in mode='argmax' and in `sizes`
-        (None or missing: one fixed size per bucket, PRE_MULT / BET_FRAC / RAISE_MULT)."""
+        (None or missing: one fixed size per bucket, PRE_MULT / BET_FRAC / RAISE_MULT).
+        size_rounding: how round real amounts are (scripts/build_size_rounding.py): in mode='sample' a drawn amount is
+        snapped to a 5 / 1 / 0.5 / 0.1 bb grid with the real shares for the site, street type and amount, if it stays
+        legal and in the same bucket (None: amounts as drawn)."""
         self.paths = {"main": main, "main_net": main_net, "policy": policy, "sizing": sizing, "card_sizing": card_sizing,
                       "post_card_sizing": post_card_sizing, "traj": traj, "traj_preflop": traj_preflop,
-                      "size_within": size_within}
+                      "size_within": size_within, "size_rounding": size_rounding}
         self._trajs = {}
         self.device = device
         self.population = json.loads((ROOT / population).read_text())
@@ -183,6 +198,37 @@ class Predictor:
         p = self.paths["size_within"]
         f = ROOT / p / "quantiles.json" if p else None
         return json.loads(f.read_text())["table"] if f and f.exists() else None
+
+    @cached_property
+    def rounding(self) -> dict | None:
+        p = self.paths["size_rounding"]
+        f = ROOT / p if p else None
+        return json.loads(f.read_text()) if f and f.exists() else None
+
+    def _round_amount(self, k, amount, level, pot, put_in, lo, hi, bb, site, preflop, rng) -> float:
+        """Snap a sampled raise-to amount (chips) to a grid drawn with real players' shares (5 / 1 / 0.5 / 0.1 bb or
+        none). Only if the result stays legal (lo..hi, short of all-in unless it was) and in bucket k; else the next
+        finer grid; else the amount as drawn."""
+        R = self.rounding
+        if R is None or bb <= 0:
+            return amount
+        hi = float("inf") if hi is None else hi            # unknown stack (iPoker)
+        kind = "preflop" if preflop else "postflop"
+        band = str(int(np.searchsorted(R["bands"], amount / bb, side="left")))
+        share = None
+        for key in (site, "all"):
+            share = R["share"].get(key, {}).get(kind, {}).get(band)
+            if share:
+                break
+        if not share:
+            return amount
+        j = int(rng.choice(len(share), p=np.asarray(share) / sum(share)))
+        for step in R["steps"][j:]:
+            to = float(round(round(amount / bb / step) * step * bb, 2))
+            if lo - 1e-9 <= to <= hi + 1e-9 and (to < hi - 1e-9 or amount >= hi - 1e-9) \
+                    and _bucket_of(k, to, level, pot, put_in) == k:
+                return to
+        return amount
 
     def _within_value(self, k: int, site: str, street: str, rng: np.random.Generator | None) -> float | None:
         """A real within-bucket size for bucket k (multiple of the bet faced, or share of the pot for postflop
@@ -480,6 +526,8 @@ class Predictor:
                 v = self._within_value(k, s.site, row["street"], rng)
                 if v is not None:
                     amount = self._amount(k, *args, v=v)
+                amount = self._round_amount(k, amount, *args[:2], args[3], args[4], args[5], float(s.big_blind),
+                                            s.site, row["street"] == "preflop", rng)
         t = c["traj"]
         return Decision(player=i + 1, position=row["position"], street=row["street"], to_call=to_call,
                         action=names[a], amount=amount, size_bucket=bucket,

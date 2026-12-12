@@ -201,3 +201,24 @@ def test_sampled_sizes_are_real_sizes_inside_the_bucket(predictor):
     shown = {z["bucket"]: z["raise_to"] for z in predictor.predict(s, mode="argmax").sizes}
     med = predictor._within_value(SIZE_CLASSES.index("raise ~2-3x"), s.site, "flop", None)
     assert 2.6 <= med <= 2.9 and shown["raise ~2-3x"] == pytest.approx(med * 3.5, abs=0.01)   # median real size
+
+
+@pytest.mark.skipif(not have_models, reason="trained models not present")
+def test_sampled_amounts_are_rounded_like_real_ones(predictor):
+    """size_rounding snaps sampled bet amounts to round numbers (PS: ~90% whole bb) without changing the bucket."""
+    from poker_player.predict import GameState, Predictor
+
+    raw = Predictor(size_rounding=None)
+    acts = ["p3 f", "p4 f", "p5 cbr 3", "p6 f", "p1 f", "p2 cc", "d db 7s8h2c", "p2 cc"]       # BTN c-bet spot
+    whole = raw_whole = n = 0
+    for seed in range(120):
+        st = GameState(site="PS", stakes="100NLH", big_blind=1, small_blind=0.5, players=[{"stack": 100}] * 6,
+                       actions=acts)
+        d, r = predictor.predict(st, seed=seed, n_reasons=0), raw.predict(st, seed=seed, n_reasons=0)
+        assert (d.action, d.size_bucket) == (r.action, r.size_bucket)       # same draws, same bucket
+        if d.action == "bet" and d.size_bucket != "all-in":
+            n += 1
+            whole += d.amount == round(d.amount)
+            raw_whole += r.amount == round(r.amount)
+            assert d.legal["min_raise_to"] <= d.amount <= d.legal["max_raise_to"]
+    assert n > 50 and whole / n > 0.75 and raw_whole / n < 0.2

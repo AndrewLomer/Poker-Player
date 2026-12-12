@@ -713,10 +713,20 @@ The rest of this README is the project's working notes (decisions, experiments, 
   hidden on ABS/ONG/PTY = did not (real folded 11 vs model 3 of 40). Default --cards hide: all spots, no cards, model
   without cards (unbiased); --cards show keeps card spots with the model resampled until it does not fold (lower
   bound). (2) Amounts: model sizes are not round (postflop < 10 bb on a half bb: real 15%, model 45%), so both
-  options are rounded the same way (preflop 0.5 bb under 10 bb, else 1 bb, 5 bb above 50 bb). The API's sampled
-  sizes themselves are not snapped to round numbers (a small known difference). (3) Preflop check: an apparent fold
+  options are rounded the same way (preflop 0.5 bb under 10 bb, else 1 bb, 5 bb above 50 bb); the API now rounds
+  its own sampled amounts too (next note). (3) Preflop check: an apparent fold
   deficit in a 147-spot set was noise; on 1,657 preflop test spots P(fold) 65.7% vs real 66.4%, raise 15.6 vs 15.4%.
   Set reviews/r1 (80 spots, seed 0) is ready for the user to answer.
+- Round bet amounts (2026-12-12; scripts/build_size_rounding.py -> poker_player/size_rounding.json, shipped with the
+  code, no model release). Real non-all-in bets / raises (739,740 training rows, 20 files per folder): ~70-80% a
+  whole number of bb, ~15% a half, the rest finer; PS 86-95% whole, PTY postflop 45-65%, ONG postflop 30% halves;
+  less round as amounts grow. The table holds, per site x preflop/postflop x amount band (<=5, 10, 20, 50, more bb),
+  the share whose coarsest grid is 5 / 1 / 0.5 / 0.1 bb / none. In mode='sample' Predictor draws a grid with those
+  shares and snaps the drawn amount to it if it stays legal, short of all-in and in the same bucket (else the next
+  finer grid, else unchanged); Predictor(size_rounding=None) = old. Buckets are unchanged (same draws, same bucket in
+  every checked spot); PS flop c-bets 90% whole bb (unrounded 4%; real 91%). Test:
+  test_sampled_amounts_are_rounded_like_real_ones. The simulator picks it up; not rerun (bucket mix unchanged, mean
+  sizes move by < 0.5 bb rounding).
 - GitHub test runs (task 0.6, 2026-12-12): .github/workflows/tests.yml runs pytest on every push to main and every pull
   request (also by hand: Actions tab -> tests -> Run workflow). Ubuntu, Python 3.12, CPU-only torch, packages pinned
   in requirements-ci.txt to this machine's versions; models from the release in download_models.py, cached per release.
