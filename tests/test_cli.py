@@ -31,3 +31,21 @@ def test_bad_options_fail_cleanly(capsys):
     from poker_player.cli import main
     with pytest.raises(SystemExit):
         main(["predict", "--stakes", "5NLH"])
+
+
+@pytest.mark.skipif(not have_models, reason="trained models not present")
+@pytest.mark.parametrize("acts, notes", [
+    # river bet called: the hand is over, not "deal the next card" (bug until 2026-12-12)
+    (["p3 cc", "p1 cc", "p2 cc", "d db Ks8h4d", "p1 cc", "p2 cc", "p3 cc", "d db 2c", "p1 cc", "p2 cc", "p3 cc",
+      "d db 7h", "p1 cbr 2", "p2 f", "p3 cc"], ["deal the flop", "deal the turn", "deal the river", "hand over"]),
+    (["p3 f", "p1 f"], ["hand over"]),                                    # everyone folded to the big blind
+    (["p3 cbr 100", "p1 f", "p2 cc"], ["hand over"]),                      # all-in called preflop
+])
+def test_play_says_when_the_hand_is_over(monkeypatch, capsys, acts, notes):
+    from poker_player.cli import main
+    lines = iter(acts + ["quit"])
+    monkeypatch.setattr("builtins.input", lambda _: next(lines))
+    assert main(["play", "--players", "3", "--reasons", "0"]) == 0
+    out = [l.strip() for l in capsys.readouterr().out.splitlines() if l.strip().startswith("(")]
+    assert len(out) == len(notes) and all(n in o for n, o in zip(notes, out)), out
+    assert "hand over" not in " ".join(out[:-1]) and "error" not in " ".join(out)

@@ -233,8 +233,9 @@ class Predictor:
         return PostCardSizer(p, base=self.size_model) if p and (ROOT / p / "cards.txt").exists() else None
 
     # ------------------------------------------------------------------ state -> features
-    def _replay(self, s: GameState):
-        """pokerkit replay with turn checks. Returns (state, full action list, actor index)."""
+    def _replay(self, s: GameState, need_actor: bool = True):
+        """pokerkit replay with turn checks. Returns (state, full action list, actor index). need_actor=False: also
+        return when nobody is to act (street complete or hand over; actor index None)."""
         from pokerkit import Automation, NoLimitTexasHoldem
 
         n = len(s.players)
@@ -275,7 +276,7 @@ class Predictor:
             dup = [s.hero_cards[k:k + 2] for k in (0, 2) if s.hero_cards[k:k + 2] in board]
             if dup:
                 raise ValueError(f"hero_cards {dup} already on the board")
-        if st.actor_index is None:
+        if st.actor_index is None and need_actor:
             raise ValueError("nobody is to act: the hand is over or the next board card must be dealt ('d db ...')")
         return st, full, st.actor_index
 

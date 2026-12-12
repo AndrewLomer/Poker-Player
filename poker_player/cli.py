@@ -98,6 +98,20 @@ HELP = """  ?            predict for the player to act       a          let the 
   argmax|sample  prediction mode                    help       this text           quit"""
 
 
+def _no_actor_note(st) -> str | None:
+    """Why nobody is to act after an action (None: someone is). Either a street is complete (deal the next board
+    card), or the hand has no decisions left: everyone else folded, the river betting was completed, or an all-in was
+    called (the replay then goes straight to the showdown; the rest of the board changes no decision)."""
+    if st.actor_index is not None:
+        return None
+    if not st.status or st.showdown_index is not None:
+        return "hand over: no decisions left. 'reset' for a new hand, 'undo' to change the last action"
+    if st.can_deal_board():
+        return "street complete: deal " + {0: "the flop ('d db' + 3 cards)", 3: "the turn ('d db' + 1 card)",
+                                           4: "the river ('d db' + 1 card)"}.get(len(st.board_cards), "the next board card")
+    return "nobody is to act"
+
+
 def cmd_play(a, P: Predictor) -> int:
     base, acts, hero, mode = _base(a), [], a.hero, a.mode
     GameState(**base, hero_cards=hero)                                  # bad table options: fail now
@@ -139,15 +153,14 @@ def cmd_play(a, P: Predictor) -> int:
                     print(f"  added: p{d.player} {act}")
             else:
                 new = acts + [line]
-                P._replay(GameState(**base, actions=new))                 # legality check (may say nobody to act)
+                st = P._replay(GameState(**base, actions=new), need_actor=False)[0]   # legality check
                 acts, hero = new, None if not line.startswith("d ") else hero
+                note = _no_actor_note(st)
+                if note:
+                    print(f"  ({note})")
         except ValueError as e:
             msg = str(e)
-            if msg.startswith("nobody is to act:") and cmd[0] not in ("?", "a"):   # legal; street/hand over
-                acts, hero = acts + [line], None if not line.startswith("d ") else hero  # e.g. street done: legal
-                print("  (street complete: deal the next board card with 'd db ...')")
-            else:
-                print("  error: " + (msg.splitlines()[0] if "validation error" not in msg else
+            print("  error: " + (msg.splitlines()[0] if "validation error" not in msg else
                                      " ".join(m.strip() for m in msg.splitlines()[1:3])))
 
 
