@@ -9,7 +9,7 @@ public cash data is far easier to get.
 ```bash
 conda env create -f environment.yml
 conda activate poker
-python scripts/download_models.py   # trained models (~100 MB) from the models-v6 GitHub release into models/
+python scripts/download_models.py   # trained models (~100 MB) from the models-v7 GitHub release into models/
 pytest
 ```
 
@@ -654,5 +654,23 @@ The rest of this README is the project's working notes (decisions, experiments, 
   (-1.00); pokerkit reads -x as a post of x, but replay_hand used the raw value, so in decisions_v2 those hands (4.1%
   of decisions) have the pot 2 x post too small, and the poster's to-call / stack are off (0.9% of decisions; a
   poster's check of his option became a 2 bb call). The uncalled part must be computed from live chips only (a dead
-  SB post is in antes). replay_hand fixed (tests/test_replay.py); processed data and v0.1 models predate the fix.
+  SB post is in antes). replay_hand fixed (tests/test_replay.py); data and models rebuilt with it (next note).
+- Rebuild with the posted-blind fix (2026-12-12, models-v7): configs/v0.1.yaml into data/processed_fix / models_fix,
+  then swapped into data/processed and models/ (old copies deleted). ~15 h in three runs: the policy step was killed
+  twice by the memory watchdog (MemAvailable < 1 GB; fixed by loading its rows in chunks from memmaps, train_policy.py
+  gather(); min free 8.5 GB, 12.7 min), and a WSL restart stopped traj_v5_mono once (resumed with --from).
+  Test results on the fixed data (old models in brackets where scored on the same fixed rows): main 0.62275 (0.62284
+  on its own old test set), table 0.7270 (was 0.7314: posted blinds had looked like raises); seq_B2 0.62152, -0.20% vs
+  main (-0.16%); policy_v4 val 0.972766 (0.972768); sizing_v2 0.9099 (0.9089), calibration 0.18 pt (0.14), largest
+  bucket-share gap 1.1 pt (0.9; preflop ~3x); sizing_cards_post_v1 0.9930 (0.9946). Card models on the same fixed
+  test trajectories (150k per site): v9 action loss vs main -0.447% (old v9 -0.402%), hand reading per site within
+  -0.004..+0.001 nats of old v9, size loss better on 4 of 6 sites. End to end (eval_api, 1 file per folder, same
+  rows): action 0.63743 (0.63739), accuracy 71.11% (70.98%), size 0.9143 (0.9114), with hero cards 0.5231 (0.5250).
+  Spot tests 36/36. Reports regenerated: reports/eval/main_30M_v4, api_seq (API 0.6362 vs neural 0.6357, size
+  0.881), reports/traj/sites_v9.md (v9 -0.41% vs main), training reports; sizing_v2.md's leak check is the pre-fix
+  one (sizing_v1 deleted). Simulator profiles rebuilt (data/processed/profiles_v1): real limp counts -3 to -6% per
+  site, VPIP -0.5 to -2% (a poster checking their option had counted as a limp); PTY sessions are now copied from PS
+  100NL like iPoker (only 269 table names for 1.2M hands; the old PTY profile predates that check). reports/sim
+  results were NOT rerun and predate the fix. models-v7 archive: same files as v6 plus sizing_cards_v1/metrics.json;
+  checked in a clean copy with download_models.py --url file://... (110 tests pass).
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

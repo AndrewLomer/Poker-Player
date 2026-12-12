@@ -141,7 +141,8 @@ blinds (`_bb`).
   that way; `replay_hand` used the raw negative value, so in decisions_v2 those hands (4.1% of decisions) have the
   pot 2 x the post too small on every decision, and the poster's to-call and stack off by the same amount (0.9% of
   decisions; a poster checking his option is recorded as a call of 2 bb). Fixed in `replay_hand` 2026-12-11
-  (tests/test_replay.py); the processed data and released models were built before the fix.
+  (tests/test_replay.py); the processed data, models (release `models-v7`) and simulator profiles were rebuilt
+  with the fix on 2026-12-12.
 
 **Not done:**
 - Detecting disconnects and sit-outs. They appear only as folds or missing hands, which also shortens measured

@@ -13,18 +13,18 @@ nats per decision; lower is better.
 
 | Metric | Threshold | v0.1 | Source |
 |---|---|---|---|
-| Log loss vs lookup table (street × facing × position × raises) | ≥ 10% lower overall and on every street | LightGBM 0.6228 vs 0.7314 (−14.8%); preflop −15.7%, flop −14.2%, turn −11.6%, river −10.5% | reports/eval/main_30M_v4 |
-| Neural model vs LightGBM | not worse | 0.6218 vs 0.6228 (−0.16% ± 0.01%), better on every site | models/seq_B2/report.md |
-| Accuracy | reported, not a goal (people mix actions, so probabilities matter more) | 72.5% vs 68.9% for the lookup table | reports/eval/main_30M_v4 |
-| End-to-end through the API, as a user calls it | equal to the models it uses, apart from deliberate rules | 0.6363 vs neural model 0.6358 on the same 36,115 decisions; the 0.0005 difference is the no-free-fold rule | reports/eval/api_seq |
+| Log loss vs lookup table (street × facing × position × raises) | ≥ 10% lower overall and on every street | LightGBM 0.6228 vs 0.7270 (−14.3%); preflop −15.0%, flop −14.2%, turn −11.6%, river −10.5% | reports/eval/main_30M_v4 |
+| Neural model vs LightGBM | not worse | 0.6215 vs 0.6228 (−0.20% ± 0.01%), better on every site | models/seq_B2/report.md |
+| Accuracy | reported, not a goal (people mix actions, so probabilities matter more) | 72.6% vs 69.1% for the lookup table | reports/eval/main_30M_v4 |
+| End-to-end through the API, as a user calls it | equal to the models it uses, apart from deliberate rules | 0.6362 vs neural model 0.6357 on the same 36,115 decisions; the 0.0005 difference is the no-free-fold rule | reports/eval/api_seq |
 
 ## 2. Bet sizes (15 buckets)
 
 | Metric | Threshold | v0.1 | Source |
 |---|---|---|---|
-| Log loss vs lookup table | ≥ 20% lower | sizing_v2 0.909 vs 1.481 (−39%) | reports/sizing/sizing_v2.md |
+| Log loss vs lookup table | ≥ 20% lower | sizing_v2 0.910 vs 1.481 (−39%) | reports/sizing/sizing_v2.md |
 | Exact bucket / within one bucket | reported | 64.4% / 85.9% | same |
-| Bucket share per context, predicted vs actual | within 1 pt | largest difference 0.9 pt | same |
+| Bucket share per context, predicted vs actual | within 1 pt | **not met:** largest difference 1.1 pt (preflop ~3x opens, 42.0% predicted vs 40.8% real); 0.9 pt before the posted-blind fix | same |
 | Amount inside the chosen bucket | simulated average sizes within 5% of real | postflop raise 3.09× vs 3.10×, bet 0.61 vs 0.60 pot, open 3.36× vs 3.35× (PS 100NL) | reports/sim/ps_100nl_within |
 
 ## 3. Calibration
@@ -35,7 +35,7 @@ Calibration matters because human players mix their actions, so the probabilitie
 |---|---|---|---|
 | Calibration error per action class | ≤ 0.5 pt | 0.1–0.3 pt | reports/eval/main_30M_v4/reliability.csv |
 | Predicted vs actual action share per street | within 1 pt | within 0.8 pt | same |
-| Size calibration error | ≤ 0.5 pt | 0.14 pt | reports/sizing/sizing_v2.md |
+| Size calibration error | ≤ 0.5 pt | 0.18 pt | reports/sizing/sizing_v2.md |
 
 ## 4. Slices
 
@@ -63,8 +63,8 @@ those never folded. So its behaviour is checked with spot tests in `tests/test_s
 
 Total: 36 of 36 pass.
 
-Where it can be scored, the card model also predicts actions without cards: −0.42% vs the LightGBM main model on
-every site.
+Where it can be scored, the card model also predicts actions without cards: −0.41% vs the LightGBM main model, better on
+every site (reports/traj/sites_v9.md).
 
 ## 6. Whole-game realism (simulator)
 
@@ -86,7 +86,9 @@ size, postflop raise size, all-in share, hands reaching the flop, hands reaching
 | ABS 100NL | 100% |
 | iPoker 100NL | 79% (not a fair comparison: no real stacks or sessions, all-ins not marked) |
 
-v0.1 meets the threshold on all 7 comparable setups. Source: reports/sim/summary.md.
+v0.1 meets the threshold on all 7 comparable setups. Source: reports/sim/summary.md. These runs used the models and
+real-hand statistics from before the posted-blind fix (2026-12-11), which lowered real limp counts by 3–6% per site;
+they have not been rerun.
 
 Limps are 3–16% too low on every site, most on Full Tilt, Party and iPoker. On real test decisions the model's limp
 rate is calibrated (within about 1–4% by player type and by site), so the remaining gap comes from the simulated

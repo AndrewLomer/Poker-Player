@@ -7,12 +7,12 @@ Predictive action log loss, change vs the main model in % (negative = better). H
 ```
 model  v8_all      v9
 site                 
-ABS   -0.4309 -0.4853
-FTP   -0.3572 -0.4057
-IPN   -0.2767 -0.3378
-ONG   -0.4601 -0.5001
-PS    -0.3610 -0.4264
-PTY   -0.3734 -0.4071
+ABS   -0.4042 -0.4594
+FTP   -0.3452 -0.3830
+IPN   -0.2833 -0.3454
+ONG   -0.4444 -0.4843
+PS    -0.3694 -0.4309
+PTY   -0.3352 -0.3641
 ```
 
 ## pre %
@@ -20,12 +20,12 @@ PTY   -0.3734 -0.4071
 ```
 model  v8_all      v9
 site                 
-ABS   -0.2866 -0.3186
-FTP   -0.1931 -0.2214
-IPN   -0.1541 -0.2052
-ONG   -0.2778 -0.2979
-PS    -0.2044 -0.2496
-PTY   -0.2458 -0.2502
+ABS   -0.2740 -0.3009
+FTP   -0.1708 -0.1972
+IPN   -0.1509 -0.1896
+ONG   -0.3037 -0.3195
+PS    -0.2227 -0.2530
+PTY   -0.1678 -0.1770
 ```
 
 ## flop %
@@ -33,12 +33,12 @@ PTY   -0.2458 -0.2502
 ```
 model  v8_all      v9
 site                 
-ABS   -0.5428 -0.5236
-FTP   -0.5497 -0.6084
-IPN   -0.4385 -0.4853
-ONG   -0.5285 -0.5826
-PS    -0.3526 -0.4270
-PTY   -0.4024 -0.4626
+ABS   -0.5433 -0.5279
+FTP   -0.4779 -0.4930
+IPN   -0.3767 -0.4620
+ONG   -0.5025 -0.5244
+PS    -0.3825 -0.4649
+PTY   -0.4817 -0.5340
 ```
 
 ## turn %
@@ -46,12 +46,12 @@ PTY   -0.4024 -0.4626
 ```
 model  v8_all      v9
 site                 
-ABS   -0.6717 -0.8325
-FTP   -0.9368 -1.0202
-IPN   -0.5510 -0.6930
-ONG   -0.9463 -1.0045
-PS    -0.7848 -0.9481
-PTY   -0.8443 -0.9843
+ABS   -0.6327 -0.7951
+FTP   -0.9218 -1.0093
+IPN   -0.7709 -0.8821
+ONG   -0.7663 -0.8959
+PS    -0.7535 -0.9331
+PTY   -0.8418 -0.9355
 ```
 
 ## river %
@@ -59,12 +59,12 @@ PTY   -0.8443 -0.9843
 ```
 model  v8_all      v9
 site                 
-ABS   -1.1058 -1.4218
-FTP   -0.9618 -1.1903
-IPN   -0.9236 -1.0239
-ONG   -1.5643 -1.7617
-PS    -1.4130 -1.5175
-PTY   -1.1030 -1.2468
+ABS   -0.8852 -1.2485
+FTP   -1.2848 -1.4679
+IPN   -0.8851 -1.0928
+ONG   -1.3590 -1.5829
+PS    -1.3034 -1.4545
+PTY   -1.1708 -1.2691
 ```
 
 ## hand reading
@@ -72,12 +72,12 @@ PTY   -1.1030 -1.2468
 ```
 model  v8_all      v9
 site                 
-ABS    1.3170  1.3427
-FTP    1.4221  1.4493
-IPN    1.4287  1.4592
-ONG    1.3172  1.3443
-PS     1.2602  1.2893
-PTY    1.4174  1.4402
+ABS    1.3144  1.3413
+FTP    1.4342  1.4608
+IPN    1.4056  1.4360
+ONG    1.3050  1.3308
+PS     1.2550  1.2852
+PTY    1.4107  1.4326
 ```
 
 ## size loss
@@ -85,12 +85,12 @@ PTY    1.4174  1.4402
 ```
 model  v8_all      v9
 site                 
-ABS       NaN  0.9211
-FTP       NaN  0.9126
-IPN       NaN  0.8886
-ONG       NaN  0.9627
-PS        NaN  0.8453
-PTY       NaN  0.9130
+ABS       NaN  0.9248
+FTP       NaN  0.9135
+IPN       NaN  0.8882
+ONG       NaN  0.9554
+PS        NaN  0.8415
+PTY       NaN  0.9157
 ```
 
 ## sizer
@@ -98,12 +98,12 @@ PTY       NaN  0.9130
 ```
 model  v8_all      v9
 site                 
-ABS       NaN  0.9228
-FTP       NaN  0.9142
-IPN       NaN  0.8899
-ONG       NaN  0.9636
-PS        NaN  0.8470
-PTY       NaN  0.9146
+ABS       NaN  0.9264
+FTP       NaN  0.9148
+IPN       NaN  0.8896
+ONG       NaN  0.9569
+PS        NaN  0.8428
+PTY       NaN  0.9178
 ```
 
 ## size %
@@ -111,12 +111,12 @@ PTY       NaN  0.9146
 ```
 model  v8_all      v9
 site                 
-ABS       NaN -0.1864
-FTP       NaN -0.1680
-IPN       NaN -0.1431
-ONG       NaN -0.0900
-PS        NaN -0.2002
-PTY       NaN -0.1840
+ABS       NaN -0.1728
+FTP       NaN -0.1481
+IPN       NaN -0.1567
+ONG       NaN -0.1549
+PS        NaN -0.1542
+PTY       NaN -0.2321
 ```
 
 ## size pre %
@@ -124,12 +124,12 @@ PTY       NaN -0.1840
 ```
 model  v8_all      v9
 site                 
-ABS       NaN -0.1145
-FTP       NaN -0.1310
-IPN       NaN -0.1259
-ONG       NaN  0.0046
-PS        NaN -0.2113
-PTY       NaN -0.1610
+ABS       NaN -0.1479
+FTP       NaN -0.0327
+IPN       NaN -0.1876
+ONG       NaN -0.1323
+PS        NaN -0.1434
+PTY       NaN -0.2382
 ```
 
 ## size flop %
@@ -137,12 +137,12 @@ PTY       NaN -0.1610
 ```
 model  v8_all      v9
 site                 
-ABS       NaN -0.1056
-FTP       NaN -0.0569
-IPN       NaN -0.0795
-ONG       NaN -0.0705
-PS        NaN -0.0601
-PTY       NaN -0.1281
+ABS       NaN -0.0729
+FTP       NaN -0.0680
+IPN       NaN -0.0061
+ONG       NaN -0.0308
+PS        NaN -0.1062
+PTY       NaN -0.1129
 ```
 
 ## size turn %
@@ -150,12 +150,12 @@ PTY       NaN -0.1281
 ```
 model  v8_all      v9
 site                 
-ABS       NaN -0.1132
-FTP       NaN -0.1858
-IPN       NaN -0.1992
-ONG       NaN -0.1729
-PS        NaN -0.0498
-PTY       NaN -0.1609
+ABS       NaN -0.0505
+FTP       NaN -0.3621
+IPN       NaN -0.1511
+ONG       NaN -0.1631
+PS        NaN -0.1189
+PTY       NaN -0.2537
 ```
 
 ## size river %
@@ -163,17 +163,17 @@ PTY       NaN -0.1609
 ```
 model  v8_all      v9
 site                 
-ABS       NaN -0.7448
-FTP       NaN -0.6099
-IPN       NaN -0.3015
-ONG       NaN -0.5297
-PS        NaN -0.6545
-PTY       NaN -0.4454
+ABS       NaN -0.6731
+FTP       NaN -0.6271
+IPN       NaN -0.3602
+ONG       NaN -0.5310
+PS        NaN -0.3448
+PTY       NaN -0.4393
 ```
 
 ## All sites pooled
 
 ```
-v8_all: loss 0.62536 vs main 0.62770 (-0.373%)
-v9: loss 0.62504 vs main 0.62770 (-0.423%)
+v8_all: loss 0.62523 vs main 0.62750 (-0.362%)
+v9: loss 0.62493 vs main 0.62750 (-0.408%)
 ```

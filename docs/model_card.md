@@ -1,6 +1,6 @@
 # Model card: Poker Player v0.1
 
-Draft for v0.1 (2026-12-09). Sheet task 9.1. Models: GitHub release `models-v6`, fetched with
+Draft for v0.1 (2026-12-09). Sheet task 9.1. Models: GitHub release `models-v7`, fetched with
 `python scripts/download_models.py`.
 
 ## What it is
@@ -48,14 +48,14 @@ Details are in [metrics.md](metrics.md).
 
 | | Value |
 |---|---|
-| Action log loss: neural / LightGBM / lookup table | 0.6218 / 0.6228 / 0.7314 |
-| Action accuracy: LightGBM / lookup table | 72.5% / 68.9% |
+| Action log loss: neural / LightGBM / lookup table | 0.6215 / 0.6228 / 0.7270 |
+| Action accuracy: LightGBM / lookup table | 72.6% / 69.1% |
 | Calibration error per action class | 0.1–0.3 pt |
-| Size log loss: sizing_v2 / lookup table | 0.909 / 1.481; exact bucket 64.4%, within one bucket 85.9% |
-| Through the API, all 6 sites (36,115 decisions) | action loss 0.636, accuracy 71.5%; size loss 0.877, size accuracy 65.9% |
-| Card model, scored without cards | action loss 0.42% below the LightGBM main model, better on every site |
+| Size log loss: sizing_v2 / lookup table | 0.910 / 1.481; exact bucket 64.4%, within one bucket 85.9% |
+| Through the API, all 6 sites (36,115 decisions) | action loss 0.636, accuracy 71.6%; size loss 0.881, size accuracy 65.7% |
+| Card model, scored without cards | action loss 0.41% below the LightGBM main model, better on every site |
 | Behaviour spot tests with known cards (premiums, trash folds, river strength order, ...) | 36 of 36 pass |
-| Simulator, model players with real players' statistics and stacks | ≥ 80% of 15 key metrics within 10% of real on all 7 comparable site × stakes setups |
+| Simulator, model players with real players' statistics and stacks | ≥ 80% of 15 key metrics within 10% of real on all 7 comparable site × stakes setups (measured before the posted-blind fix) |
 
 ## Known limitations and biases
 
@@ -76,10 +76,11 @@ Details are in [metrics.md](metrics.md).
     explicit rules: preflop fold rates never increase with hand strength, and the river follows the showdown order.
 - **iPoker has no stack sizes.** Probabilities there ignore stacks, and the size of an all-in is unknown. Real iPoker
   all-ins are not marked in the data, which inflates its big raise sizes.
-- **Posted blinds in training data.** In 2.9% of hands a player posts a blind to join the game. The data build read
-  these posts with the wrong sign, so in those hands (4.1% of training decisions) the pot is about 2 bb too small and
-  the poster's call amount and stack are off. Fixed in the replay code on 2026-12-11; the v0.1 models were trained
-  before the fix ([data.md](data.md), Validation).
+- **Posted blinds (fixed).** In 2.9% of hands a player posts a blind to join the game. Data built before 2026-12-11
+  read these posts with the wrong sign (pot about 2 bb too small in 4.1% of decisions). The data and all models were
+  rebuilt with the fix (release `models-v7`): action prediction is the same or slightly better; bet sizes without
+  cards are about 0.1% worse and hand reading up to 0.004 nats lower on some sites, within retraining noise
+  ([data.md](data.md), Validation). The simulator results predate the fix.
 - **Players with no history.** The neural and LightGBM models disagree more on single spots, though both fit real
   history-free rows equally well. Pass real player statistics where they are known.
 - **Weakest spots:**

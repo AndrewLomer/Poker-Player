@@ -1,28 +1,28 @@
 # Latent-card whole-hand policy `models/traj_v4`
 
-Data data/processed/traj_full (sites ['ABS', 'ONG', 'PTY']); train 47,368,766 trajectories, val 300,000 (457,630). 92526 steps, 213 min.
+Data data/processed/traj_full (sites ['ABS', 'ONG', 'PTY']); train 47,369,391 trajectories, val 300,000 (458,659). 92528 steps, 233 min.
 
 ## Predictive action log loss on val (P(a_t | x_t, earlier actions of the player this hand))
 
 ```
               decisions   rows  traj model  main model  change %
-                    all 457630      0.6274      0.6299   -0.3991
-                preflop 313436      0.6232      0.6246   -0.2243
-preflop, first decision 300000      0.6203      0.6211   -0.1343
-         preflop, later  13436      0.6890      0.7031   -2.0001
-                   flop  78548      0.6316      0.6354   -0.5949
-                   turn  40766      0.6430      0.6484   -0.8258
-                  river  24880      0.6410      0.6489   -1.2153
+                    all 458659      0.6279      0.6301   -0.3496
+                preflop 313553      0.6244      0.6254   -0.1648
+preflop, first decision 300000      0.6216      0.6223   -0.1172
+         preflop, later  13553      0.6864      0.6941   -1.1097
+                   flop  78616      0.6312      0.6345   -0.5101
+                   turn  41176      0.6426      0.6479   -0.8201
+                  river  25314      0.6368      0.6452   -1.3091
 ```
 
 ## Hand reading on shown val hands (posterior after all the player's actions)
 
 ```
 {
-  "shown trajectories": 18354,
-  "mean log prior(true combo)": -6.917813376974044,
-  "mean log posterior(true combo)": -5.549553056233223,
-  "info gained (nats)": 1.3682603207408206
+  "shown trajectories": 18475,
+  "mean log prior(true combo)": -6.918305265635696,
+  "mean log posterior(true combo)": -5.548951065808091,
+  "info gained (nats)": 1.3693541998276046
 }
 ```
 
@@ -30,60 +30,60 @@ preflop, first decision 300000      0.6203      0.6211   -0.1343
 
 ```
                 spot hand   fold   call  raise
-         unopened CO   AA 0.0049 0.1015 0.8936
-         unopened CO   KK 0.0028 0.0811 0.9161
-         unopened CO   QQ 0.0019 0.0670 0.9311
-         unopened CO  AKs 0.0053 0.0662 0.9285
-         unopened CO  AKo 0.0056 0.0660 0.9284
-         unopened CO  JTs 0.0502 0.1728 0.7770
-         unopened CO   77 0.0145 0.1492 0.8363
-         unopened CO  54s 0.3381 0.1878 0.4742
-         unopened CO  K9o 0.7817 0.1106 0.1077
-         unopened CO  72o 0.9779 0.0195 0.0025
-        unopened BTN   AA 0.0040 0.0828 0.9132
-        unopened BTN   KK 0.0023 0.0666 0.9311
-        unopened BTN   QQ 0.0016 0.0555 0.9430
-        unopened BTN  AKs 0.0042 0.0557 0.9401
-        unopened BTN  AKo 0.0045 0.0555 0.9400
-        unopened BTN  JTs 0.0304 0.1613 0.8083
-        unopened BTN   77 0.0094 0.1302 0.8604
-        unopened BTN  54s 0.2331 0.1952 0.5717
-        unopened BTN  K9o 0.5099 0.1154 0.3747
-        unopened BTN  72o 0.9816 0.0065 0.0119
-facing 1 raise (any)   AA 0.0215 0.1684 0.8101
-facing 1 raise (any)   KK 0.0139 0.1530 0.8331
-facing 1 raise (any)   QQ 0.0145 0.1982 0.7873
-facing 1 raise (any)  AKs 0.0346 0.2150 0.7504
-facing 1 raise (any)  AKo 0.0425 0.2411 0.7164
-facing 1 raise (any)  JTs 0.2590 0.6333 0.1078
-facing 1 raise (any)   77 0.0987 0.7457 0.1556
-facing 1 raise (any)  54s 0.5662 0.3831 0.0507
-facing 1 raise (any)  K9o 0.8629 0.1227 0.0144
-facing 1 raise (any)  72o 0.9905 0.0084 0.0010
-    facing 2+ raises   AA 0.1366 0.2781 0.5853
-    facing 2+ raises   KK 0.1006 0.2782 0.6212
-    facing 2+ raises   QQ 0.1523 0.3356 0.5122
-    facing 2+ raises  AKs 0.2427 0.2900 0.4673
-    facing 2+ raises  AKo 0.2920 0.2833 0.4246
-    facing 2+ raises  JTs 0.8593 0.1277 0.0130
-    facing 2+ raises   77 0.7411 0.2124 0.0465
-    facing 2+ raises  54s 0.9538 0.0427 0.0036
-    facing 2+ raises  K9o 0.9853 0.0129 0.0018
+         unopened CO   AA 0.0067 0.0971 0.8962
+         unopened CO   KK 0.0036 0.0788 0.9176
+         unopened CO   QQ 0.0023 0.0635 0.9342
+         unopened CO  AKs 0.0063 0.0635 0.9302
+         unopened CO  AKo 0.0060 0.0603 0.9336
+         unopened CO  JTs 0.0498 0.1623 0.7879
+         unopened CO   77 0.0152 0.1367 0.8481
+         unopened CO  54s 0.3764 0.1721 0.4515
+         unopened CO  K9o 0.7910 0.0981 0.1109
+         unopened CO  72o 0.9934 0.0044 0.0022
+        unopened BTN   AA 0.0051 0.0809 0.9140
+        unopened BTN   KK 0.0028 0.0657 0.9315
+        unopened BTN   QQ 0.0018 0.0538 0.9444
+        unopened BTN  AKs 0.0046 0.0541 0.9412
+        unopened BTN  AKo 0.0044 0.0519 0.9437
+        unopened BTN  JTs 0.0333 0.1609 0.8058
+        unopened BTN   77 0.0105 0.1252 0.8643
+        unopened BTN  54s 0.2682 0.1932 0.5386
+        unopened BTN  K9o 0.5217 0.1121 0.3662
+        unopened BTN  72o 0.9835 0.0059 0.0106
+facing 1 raise (any)   AA 0.0266 0.1633 0.8101
+facing 1 raise (any)   KK 0.0174 0.1520 0.8306
+facing 1 raise (any)   QQ 0.0168 0.2030 0.7802
+facing 1 raise (any)  AKs 0.0354 0.2040 0.7607
+facing 1 raise (any)  AKo 0.0419 0.2307 0.7274
+facing 1 raise (any)  JTs 0.2602 0.6352 0.1046
+facing 1 raise (any)   77 0.0971 0.7491 0.1538
+facing 1 raise (any)  54s 0.5669 0.3836 0.0495
+facing 1 raise (any)  K9o 0.8598 0.1261 0.0141
+facing 1 raise (any)  72o 0.9904 0.0087 0.0009
+    facing 2+ raises   AA 0.1539 0.2847 0.5614
+    facing 2+ raises   KK 0.1103 0.2881 0.6016
+    facing 2+ raises   QQ 0.1537 0.3315 0.5148
+    facing 2+ raises  AKs 0.2568 0.2610 0.4822
+    facing 2+ raises  AKo 0.3148 0.2643 0.4209
+    facing 2+ raises  JTs 0.8666 0.1209 0.0126
+    facing 2+ raises   77 0.7325 0.2185 0.0489
+    facing 2+ raises  54s 0.9536 0.0428 0.0037
+    facing 2+ raises  K9o 0.9852 0.0127 0.0021
     facing 2+ raises  72o 0.9988 0.0010 0.0002
 ```
 
 ## Training
 
 ```
- step  train    val      min
-88000 1.3983 1.2753 202.6732
-88500 1.3857 1.2753 203.7090
-89000 1.3953 1.2753 204.7534
-89500 1.3997 1.2753 205.8950
-90000 1.3867 1.2753 207.0099
-90500 1.3934 1.2753 208.0853
-91000 1.3949 1.2753 209.0852
-91500 1.3896 1.2753 210.2069
-92000 1.3850 1.2753 211.2823
-92500 1.3899 1.2753 212.3487
+ step  train  mono  river_mono    val      min
+88000 1.3801   0.0         0.0 1.2878 221.6484
+88500 1.3886   0.0         0.0 1.2878 222.8379
+89000 1.3833   0.0         0.0 1.2878 224.0356
+89500 1.3954   0.0         0.0 1.2878 225.2364
+90000 1.3899   0.0         0.0 1.2878 226.4300
+90500 1.3874   0.0         0.0 1.2878 227.6186
+91000 1.3850   0.0         0.0 1.2878 228.8094
+91500 1.3870   0.0         0.0 1.2878 230.0061
+92000 1.3932   0.0         0.0 1.2878 231.2113
+92500 1.3778   0.0         0.0 1.2878 232.4039
 ```
