@@ -119,6 +119,43 @@ class Profiles:
             by = {k: v.to_numpy(float) for k, v in st.groupby("player")["stack_bb"]}
             self.stacks = [by.get(name, pooled) for name in self.player]
 
+    def history(self, j: int, u: float, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
+        """Event counts of a random share u of profile j's real hands: whole counts, as a real player's earlier hands
+        are. (Scaling the month's counts by u instead gave fractional counts that carry the player's long-run rates
+        from the first hand: the model, trained on noisy early stats, then played those players more extreme.)
+        Per-hand opportunities and made counts are drawn without replacement (hypergeometric), per-decision counts
+        (AF's bets/calls, the sizing counts) binomially; sums of sizes keep the player's mean."""
+        ev, sz = self.ev[j], self.sz[j]
+        E, Z = dict(zip(EVENT_COLS, ev.astype(np.int64))), dict(zip(SIZE_EVENT_COLS, sz))
+        hands = int(E["hands"])
+        h = int(rng.binomial(hands, u)) if hands else 0
+        f = h / hands if hands else 0.0
+
+        def sub(good, total, n):           # how many of `good` (out of `total`) fall in a random sample of n
+            good, total, n = int(good), int(total), int(n)
+            return int(rng.hypergeometric(good, total - good, n)) if total > 0 and n > 0 and good > 0 else 0
+
+        out = {"hands": h}
+        for made in ("vpip", "pfr"):
+            out[made] = sub(E[made], hands, h)
+        for opp, made in (("limp_opp", "limp"), ("tb_opp", "tb"), ("f3b_opp", "f3b"), ("cb_opp", "cb")):
+            out[opp] = sub(E[opp], hands, h)
+            out[made] = sub(E[made], E[opp], out[opp])
+        for c in ("agg", "calls"):
+            out[c] = int(rng.binomial(int(E[c]), f))
+        zo = {}
+        for n_col, made_col, sum_col in (("n_open", "n_open_min", "s_open"), ("n_rr", None, "s_rr"),
+                                         ("n_bet", None, "s_bet"), ("n_praise", None, "s_praise"),
+                                         ("n_aggr", "n_allin", None)):
+            n0 = int(round(Z[n_col]))
+            n1 = int(rng.binomial(n0, f))
+            zo[n_col] = n1
+            if made_col:
+                zo[made_col] = sub(round(Z[made_col]), n0, n1)
+            if sum_col:
+                zo[sum_col] = Z[sum_col] * n1 / n0 if n0 else 0.0
+        return (np.array([out[c] for c in EVENT_COLS], float), np.array([zo[c] for c in SIZE_EVENT_COLS], float))
+
     def stack_bb(self, j: int, rng: np.random.Generator) -> float:
         """A starting stack (bb) of profile j, from that player's real stacks."""
         return float(rng.choice(self.stacks[j]))
@@ -171,7 +208,7 @@ class Table:
         self.joined += 1
         self.names[k] = f"t{self.tid}j{self.joined}"
         self.profile[k], self.left[k] = j, length
-        self.history.seed(self.names[k], u * self.profiles.ev[j], u * self.profiles.sz[j])
+        self.history.seed(self.names[k], *self.profiles.history(j, u, self.rng))
 
     def start_hand(self) -> None:
         from pokerkit import Automation, NoLimitTexasHoldem

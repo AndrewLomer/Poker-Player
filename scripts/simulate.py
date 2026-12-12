@@ -114,7 +114,8 @@ def main() -> None:
     ap.add_argument("--burn-in", type=int, default=None,
                     help="first hands per table left out of the metrics (default 0 with profiles, 100 without)")
     ap.add_argument("--min-hands", type=int, default=200, help="players in the per-player spread need this many")
-    ap.add_argument("--real-files", type=int, default=60)
+    ap.add_argument("--real-files", type=int, default=600,
+                    help="decisions_v2 files sampled for the real reference (60 gave gaps of up to 9%% from sampling alone)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()

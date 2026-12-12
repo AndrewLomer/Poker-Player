@@ -65,9 +65,9 @@ Details are in [metrics.md](metrics.md).
   shrunk toward the population. A very loose player with few hands is played close to average until their stats
   show it. Against the statistics it is given, the model is calibrated (within about 1–4% on real test decisions,
   reports/eval/loose_players.md).
-- **Simulated min-raises and all-ins.** In simulation, the min-open rate is off by up to 15% on some setups (PS 400NL
-  too high, Party too low), and all-ins are 8–11% too common on most sites. (An earlier limp gap was a data bug, now
-  fixed.)
+- **Simulated all-ins.** In simulation, all-ins are 5–11% too common on most sites. The model is calibrated on real
+  spots; the excess comes from small drifts in the spots and players that model-vs-model play produces. Min-open
+  rates are within 7% of real. (An earlier limp gap was a data bug, now fixed.)
 - **Hidden cards.**
   - Cards are seen only at showdown, and on PS, FTP and iPoker losers often muck.
   - The card model is designed around this. It treats each hand as one unknown combo, and models which losers show

@@ -77,22 +77,38 @@ size, postflop raise size, all-in share, hands reaching the flop, hands reaching
 
 | Setup | Metrics within 10% |
 |---|---|
-| PS 100NL | 100% |
-| PS 25NL | 100% |
-| PS 400NL | 93% |
+| PS 100NL | 93% |
+| PS 25NL | 93% |
+| PS 400NL | 100% |
 | FTP 100NL | 100% |
 | ONG 200NL (5 players) | 100% |
-| PTY 50NL | 87% |
-| ABS 100NL | 93% |
-| iPoker 100NL | 79% (not a fair comparison: no real stacks or sessions, all-ins not marked) |
+| PTY 50NL | 100% |
+| ABS 100NL | 100% |
+| iPoker 100NL | 86% (not a fair comparison: no real stacks or sessions, all-ins not marked) |
 
 v0.1 meets the threshold on all 7 comparable setups. Source: reports/sim/summary.md (rerun 2026-12-12 with the
-models, profiles and real hands rebuilt after the posted-blind fix).
+models, profiles and real hands rebuilt after the posted-blind fix, players seeded with a random subset of their real
+hands, and a real reference of 600 hand files instead of 60).
 
 Limps were 3–16% too low on every site before the fix. That gap came from the real side: a player who had posted a
 blind to join and then checked was counted as limping. Limps are now within 10% of real on every setup, with no
 consistent direction: from −10% (iPoker) and −6% (Full Tilt) to +6% (PS 400NL) and +9% (PS 25NL). The largest
-remaining gaps are the min-open rate (PS 400NL +14%, Party −15%) and the all-in share (+8 to +11% on most sites).
+remaining gaps are the all-in share and, on PS 25NL, limps (+10%).
+
+- **Min-open rate:** now within 7% of real everywhere (PS 100NL −7%, PS 25NL +7%, PS 400NL +5%, Party −4%). The
+  earlier ±15% gaps were mostly noise in a 60-file real reference. The size model itself is calibrated: on 1.6M real
+  rows it never saw, predicted min-open and all-in shares are within 1–4% of real on every setup.
+- **All-in share:** 5–11% too high on most sites (PS 100NL 5.2% vs 4.7%). The model gives real all-in rates on real
+  spots. Simulated spots drift slightly toward ones where all-ins are likelier: somewhat bigger pots and raises faced,
+  and shove-prone players doing a bit more of the raising. Player statistics explain about a third of the excess and
+  table situations about 40–58%. It is a small, diffuse effect of model players playing each other, not one bug.
+  Ruled out: the size model, the card model's size head, raises clipped to the stack, feedback through the players'
+  statistics, and the mix of streets, raise levels and stack depths.
+
+Earlier the simulator seeded each player's history as their whole-month counts scaled down (fractional, low-noise
+counts). Training statistics come from real earlier hands: whole counts, noisy, often empty. Seats now get a random
+subset of the player's real hands (`Profiles.history`), which moved the PS 100NL min-open rate toward real (8.9% →
+9.0–9.3% vs 9.7%) and the showdown rate to real.
 
 ## 7. Consistency checks, pass or fail
 
@@ -101,7 +117,7 @@ remaining gaps are the min-open rate (PS 400NL +14%, Party −15%) and the all-i
 - **Heads-up blind order:** correct on real data (`scripts/check_headsup.py`).
 - **Simulated hands are complete:** every hand is zero-sum and replays in pokerkit to the same chips
   (`tests/test_sim.py`).
-- **Test suite:** 110 tests pass (`pytest`).
+- **Test suite:** 114 tests pass (`pytest`).
 
 ## Not measured yet
 

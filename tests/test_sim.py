@@ -107,3 +107,31 @@ def test_profiles_seat_whole_real_sessions(tmp_path):
     first = [prof.draw(rng, first=True) for _ in range(400)]
     assert sum(prof.player[j] == "reg" for j, _, _ in first) > 380                  # ~ length: the reg is seated
     assert all(n <= (5, 995)[prof.player[j] == "reg"] and 0 <= u < 1 for j, u, n in first)
+
+
+def test_profile_history_is_a_random_subset_of_real_hands(tmp_path):
+    """A seated profile starts with whole event counts drawn from a share u of its real hands (as a real player's
+    earlier hands are), not the month's counts scaled by u: made <= opportunities, integers, mean ~ u x counts."""
+    from poker_player.features import EVENT_COLS
+    from poker_player.sim import Profiles
+    from poker_player.sizing import SIZE_EVENT_COLS
+    ev = dict(hands=1000, vpip=300, pfr=180, limp_opp=600, limp=90, tb_opp=200, tb=12, f3b_opp=40, f3b=18, cb_opp=150,
+              cb=100, agg=500, calls=250)
+    sz = dict(n_open=150, s_open=480.0, n_open_min=15, n_rr=12, s_rr=38.4, n_bet=300, s_bet=180.0, n_praise=40,
+              s_praise=124.0, n_aggr=520, n_allin=26)
+    pd.DataFrame({"player": ["p"], **{c: [float(ev[c])] for c in EVENT_COLS}, **{c: [float(sz[c])] for c in SIZE_EVENT_COLS},
+                  "weight": [1]}).to_parquet(tmp_path / "profiles.parquet")
+    np.save(tmp_path / "sessions.npy", np.array([5]))
+    prof, rng = Profiles(tmp_path), np.random.default_rng(0)
+    draws = [prof.history(0, 0.1, rng) for _ in range(2000)]
+    E = pd.DataFrame([d[0] for d in draws], columns=EVENT_COLS)
+    Z = pd.DataFrame([d[1] for d in draws], columns=SIZE_EVENT_COLS)
+    assert (E == E.round()).all().all() and (E >= 0).all().all()
+    for made, opp in (("vpip", "hands"), ("pfr", "hands"), ("limp", "limp_opp"), ("tb", "tb_opp"), ("f3b", "f3b_opp"),
+                      ("cb", "cb_opp"), ("limp_opp", "hands"), ("f3b_opp", "hands")):
+        assert (E[made] <= E[opp]).all()
+    assert (Z.n_open_min <= Z.n_open).all() and (Z.n_allin <= Z.n_aggr).all()
+    for c in EVENT_COLS:                                                       # unbiased: mean = u x the month's counts
+        assert E[c].mean() == pytest.approx(0.1 * ev[c], rel=0.05)
+    assert (E.f3b_opp == 0).mean() > 0.005                                     # small samples really can be empty
+    assert prof.history(0, 0.0, rng)[0].sum() == 0 and prof.history(0, 1.0, rng)[0][0] == 1000

@@ -59,7 +59,7 @@ The rest of this README is the project's working notes (decisions, experiments, 
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 110 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 114 tests should pass (API tests skip without models/).
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -684,6 +684,21 @@ The rest of this README is the project's working notes (decisions, experiments, 
   reference: a poster checking their option counted as a limp. The sim side barely moved (limps +0-1 pt). Largest
   gaps now: min-open (PS 400NL +14%, PTY -15%, PS 100NL -10%), all-in share +8-11% (most sites), iPoker showdown
   -19% / WTSD -14% (no real stacks). ABS fell to 93% on all-in share (+11%, was +9%).
+- Sim and sizing gaps (tasks 10.1 / 1.5, 2026-12-12). (1) sizing_v2 is calibrated: on 1.6M unfitted train rows
+  (rows 6M+ of the shuffled 37.1M) predicted/real min-open 0.99-1.03 and all-in 1.00-1.04 per setup; the small test
+  slices (PS 100NL -13%, PS 400NL +12%) were noise. (2) The sim's 60-file real reference was noisy: against 600 files
+  the min-open gaps shrink (PS 400NL +14 -> +5.5%, PTY -15 -> -7%); simulate.py --real-files now defaults to 600.
+  (3) Sim bug: seats were seeded with u x whole-month counts (fractional, no sampling noise), unlike training stats.
+  Profiles.history now draws a random whole-count subset (binomial hands, hypergeometric made/opp counts, sizing
+  counts scaled). PS 100NL 15k: min-open 8.9 -> 9.25% (real 9.6), showdown 17.5 -> 17.9 (= real). (4) All-in share
+  stays +5-11%: rejected stack clipping of within-bucket sizes (+0.14 pt), card head vs sizing_v2 (identical on sim
+  states), stat feedback (frozen stats same), street / raise level / stack mix (excess inside every cell). Domain
+  classifier at raises: neutralising player stats to population takes sim/real P(all-in) 1.14 -> 1.09 (~1/3);
+  reweighting table features explains 40-58% (bigger pots, last_raise_to 6.7 vs 6.3 bb). Diffuse closed-loop drift,
+  documented as a limitation. (5) Size-bucket share check (<= 1 pt): unfitted train rows max 0.21 pt, val 0.53,
+  test 1.10 (preflop ~3x 41.9 vs 40.8%, a few high-volume test players): test-player specific, model unchanged;
+  threshold choice left to the user. Rerun (all 8 setups, new seeding + 600 files): within 10% PS 100NL 93% (all-in
+  +11%), PS 25NL 93% (limp +10%), PS 400NL / FTP / ONG / PTY / ABS 100%, iPoker 86%. Min-open now within 7% everywhere.
 - GitHub test runs (task 0.6, 2026-12-12): .github/workflows/tests.yml runs pytest on every push to main and every pull
   request (also by hand: Actions tab -> tests -> Run workflow). Ubuntu, Python 3.12, CPU-only torch, packages pinned
   in requirements-ci.txt to this machine's versions; models from the release in download_models.py, cached per release.
