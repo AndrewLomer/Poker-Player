@@ -55,7 +55,7 @@ Details are in [metrics.md](metrics.md).
 | Through the API, all 6 sites (36,115 decisions) | action loss 0.636, accuracy 71.6%; size loss 0.881, size accuracy 65.7% |
 | Card model, scored without cards | action loss 0.41% below the LightGBM main model, better on every site |
 | Behaviour spot tests with known cards (premiums, trash folds, river strength order, ...) | 36 of 36 pass |
-| Simulator, model players with real players' statistics and stacks | ≥ 80% of 15 key metrics within 10% of real on all 7 comparable site × stakes setups (measured before the posted-blind fix) |
+| Simulator, model players with real players' statistics and stacks | ≥ 80% of 15 key metrics within 10% of real on all 7 comparable site × stakes setups |
 
 ## Known limitations and biases
 
@@ -65,8 +65,9 @@ Details are in [metrics.md](metrics.md).
   shrunk toward the population. A very loose player with few hands is played close to average until their stats
   show it. Against the statistics it is given, the model is calibrated (within about 1–4% on real test decisions,
   reports/eval/loose_players.md).
-- **Simulated limps are low.** In simulation, limps are 3–16% below real on every site, most on Full Tilt, Party and
-  iPoker. The cause is in the simulated setting, not yet found.
+- **Simulated min-raises and all-ins.** In simulation, the min-open rate is off by up to 15% on some setups (PS 400NL
+  too high, Party too low), and all-ins are 8–11% too common on most sites. (An earlier limp gap was a data bug, now
+  fixed.)
 - **Hidden cards.**
   - Cards are seen only at showdown, and on PS, FTP and iPoker losers often muck.
   - The card model is designed around this. It treats each hand as one unknown combo, and models which losers show
@@ -80,7 +81,7 @@ Details are in [metrics.md](metrics.md).
   read these posts with the wrong sign (pot about 2 bb too small in 4.1% of decisions). The data and all models were
   rebuilt with the fix (release `models-v7`): action prediction is the same or slightly better; bet sizes without
   cards are about 0.1% worse and hand reading up to 0.004 nats lower on some sites, within retraining noise
-  ([data.md](data.md), Validation). The simulator results predate the fix.
+  ([data.md](data.md), Validation). The simulator was rerun with the fix.
 - **Players with no history.** The neural and LightGBM models disagree more on single spots, though both fit real
   history-free rows equally well. Pass real player statistics where they are known.
 - **Weakest spots:**

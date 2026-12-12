@@ -618,7 +618,8 @@ The rest of this README is the project's working notes (decisions, experiments, 
   within 10%: PS 100NL 100%, PS 25NL 93% (87), PS 400NL 93% (100; min-open +15%), FTP 100NL 93%, ONG 200NL 5p 100%,
   PTY 50NL 80%, ABS 100NL 100% (93), iPoker 79% (64). Open: FTP and PTY limps stay 13-14% low in the sim although the
   model is calibrated on their real rows, so the cause is in the simulated setting (who sits, opponents, stacks), not
-  the model; not yet found.
+  the model; not yet found. [2026-12-12: found: the real side counted posted-blind checks as limps; see the rerun
+  note below.]
 - One-command rebuild (task 6.5, 2026-12-09): scripts/train.py runs configs/v0.1.yaml, 27 steps from raw hands to every
   released model (11 data builds, 14 trainings, 2 copies), settings from each shipped model's meta.json; skips steps
   whose outputs exist unless they failed last time (logs/train/<config>/<stage>.failed). configs/smoke.yaml = the same
@@ -670,7 +671,15 @@ The rest of this README is the project's working notes (decisions, experiments, 
   0.881), reports/traj/sites_v9.md (v9 -0.41% vs main), training reports; sizing_v2.md's leak check is the pre-fix
   one (sizing_v1 deleted). Simulator profiles rebuilt (data/processed/profiles_v1): real limp counts -3 to -6% per
   site, VPIP -0.5 to -2% (a poster checking their option had counted as a limp); PTY sessions are now copied from PS
-  100NL like iPoker (only 269 table names for 1.2M hands; the old PTY profile predates that check). reports/sim
-  results were NOT rerun and predate the fix. models-v7 archive: same files as v6 plus sizing_cards_v1/metrics.json;
+  100NL like iPoker (only 269 table names for 1.2M hands; the old PTY profile predates that check). Simulator rerun
+  (next note). models-v7 archive: same files as v6 plus sizing_cards_v1/metrics.json;
   checked in a clean copy with download_models.py --url file://... (110 tests pass).
+- Simulator rerun after the posted-blind fix (2026-12-12; all 8 setups, same settings: 30k hands, seed 0, 15-23 min
+  each; reports/sim/summary.md). Share of 15 key metrics within 10% of real: PS 100NL 100%, PS 25NL 100% (was 93),
+  PS 400NL 93%, FTP 100NL 100% (93), ONG 200NL 5p 100%, PTY 50NL 87% (80), ABS 100NL 93% (100), iPoker 79%. THE LIMP
+  GAP IS GONE: sim / real limp PS 100NL 10.4/10.2, 25NL 16.6/15.3, 400NL 7.3/6.9, FTP 9.6/10.2, ONG 12.2/12.2,
+  PTY 12.3/12.5, ABS 17.2/17.3, iPoker 8.3/9.2 (before: 3-16% low everywhere, FTP/PTY 13-14%). It was in the real
+  reference: a poster checking their option counted as a limp. The sim side barely moved (limps +0-1 pt). Largest
+  gaps now: min-open (PS 400NL +14%, PTY -15%, PS 100NL -10%), all-in share +8-11% (most sites), iPoker showdown
+  -19% / WTSD -14% (no real stacks). ABS fell to 93% on all-in share (+11%, was +9%).
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

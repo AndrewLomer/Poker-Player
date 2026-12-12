@@ -78,21 +78,21 @@ size, postflop raise size, all-in share, hands reaching the flop, hands reaching
 | Setup | Metrics within 10% |
 |---|---|
 | PS 100NL | 100% |
-| PS 25NL | 93% |
+| PS 25NL | 100% |
 | PS 400NL | 93% |
-| FTP 100NL | 93% |
+| FTP 100NL | 100% |
 | ONG 200NL (5 players) | 100% |
-| PTY 50NL | 80% |
-| ABS 100NL | 100% |
+| PTY 50NL | 87% |
+| ABS 100NL | 93% |
 | iPoker 100NL | 79% (not a fair comparison: no real stacks or sessions, all-ins not marked) |
 
-v0.1 meets the threshold on all 7 comparable setups. Source: reports/sim/summary.md. These runs used the models and
-real-hand statistics from before the posted-blind fix (2026-12-11), which lowered real limp counts by 3–6% per site;
-they have not been rerun.
+v0.1 meets the threshold on all 7 comparable setups. Source: reports/sim/summary.md (rerun 2026-12-12 with the
+models, profiles and real hands rebuilt after the posted-blind fix).
 
-Limps are 3–16% too low on every site, most on Full Tilt, Party and iPoker. On real test decisions the model's limp
-rate is calibrated (within about 1–4% by player type and by site), so the remaining gap comes from the simulated
-setting, not the model. Source: reports/eval/loose_players.md.
+Limps were 3–16% too low on every site before the fix. That gap came from the real side: a player who had posted a
+blind to join and then checked was counted as limping. Limps are now within 10% of real on every setup, with no
+consistent direction: from −10% (iPoker) and −6% (Full Tilt) to +6% (PS 400NL) and +9% (PS 25NL). The largest
+remaining gaps are the min-open rate (PS 400NL +14%, Party −15%) and the all-in share (+8 to +11% on most sites).
 
 ## 7. Consistency checks, pass or fail
 

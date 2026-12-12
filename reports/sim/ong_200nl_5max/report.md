@@ -2,74 +2,74 @@
 
 Players: 6,234 real-player profiles from data/processed/profiles_v1/ONG_200NLH_5max (real stats as their starting history, real session lengths).
 
-Stacks: each profile's own real starting stacks, drawn every hand. Stack bb p5/p25/p50/p75/p95: sim 25/80/102/133/239, real 25/78/102/133/239.
+Stacks: each profile's own real starting stacks, drawn every hand. Stack bb p5/p25/p50/p75/p95: sim 25/80/102/133/238, real 25/78/102/133/239.
 
-30,000 hands on 128 tables (236,122 decisions, 11 min), seed 0. Metrics on 30,000 hands (first 0 per table left out). Real: 32,256 hands with 5 players dealt from 60 sampled decisions_v2 files. Raises the table could not play (made calls): 0. Built by scripts/simulate.py.
+30,000 hands on 128 tables (236,910 decisions, 24 min), seed 0. Metrics on 30,000 hands (first 0 per table left out). Real: 32,256 hands with 5 players dealt from 60 sampled decisions_v2 files. Raises the table could not play (made calls): 0. Built by scripts/simulate.py.
 
 Stats are pooled over player-hands (made / opportunities), as the population values in training.
 
 ## Largest relative gaps
 
 ```
-                                           sim   real  sim - real  ratio
-stats: limp                             0.1197 0.1295     -0.0098 0.9247
-flow: all-in share of bets/raises       0.0515 0.0483      0.0033 1.0676
-sizing: allin_rate                      0.0515 0.0483      0.0033 1.0676
-actions turn, facing a bet: bet/raise   0.1018 0.0966      0.0052 1.0535
-actions turn, facing a bet: check/call  0.4156 0.4387     -0.0231 0.9474
-actions river, facing a bet: bet/raise  0.0740 0.0778     -0.0037 0.9518
-actions turn, facing a bet: fold        0.4826 0.4647      0.0179 1.0385
-actions river, facing a bet: check/call 0.3665 0.3809     -0.0144 0.9623
-actions river, facing a bet: fold       0.5595 0.5414      0.0181 1.0334
-flow: hands reaching showdown           0.1777 0.1835     -0.0058 0.9682
+                                          sim   real  sim - real  ratio
+sizing: allin_rate                     0.0519 0.0483      0.0037 1.0758
+flow: all-in share of bets/raises      0.0519 0.0483      0.0037 1.0758
+actions flop, facing a bet: bet/raise  0.1055 0.1105     -0.0049 0.9555
+actions turn, facing a bet: fold       0.4840 0.4647      0.0193 1.0415
+actions turn, facing a bet: check/call 0.4212 0.4387     -0.0175 0.9602
+sizing: postflop_raise_mult            3.1257 3.1975     -0.0717 0.9776
+actions river, facing a bet: bet/raise 0.0795 0.0778      0.0017 1.0221
+stats: af                              2.2188 2.1709      0.0479 1.0221
+stats: threebet                        0.0571 0.0583     -0.0012 0.9798
+actions turn, facing a bet: bet/raise  0.0948 0.0966     -0.0018 0.9811
 ```
 
 ## All metrics
 
 ```
                                              sim   real  sim - real  ratio
-stats: vpip                               0.3060 0.3087     -0.0028 0.9911
-stats: pfr                                0.1654 0.1639      0.0016 1.0097
-stats: threebet                           0.0586 0.0583      0.0003 1.0051
-stats: limp                               0.1197 0.1295     -0.0098 0.9247
-stats: fold_to_3bet                       0.4591 0.4620     -0.0029 0.9937
-stats: cbet                               0.6453 0.6453      0.0000 1.0000
-stats: af                                 2.2371 2.1709      0.0662 1.0305
-sizing: open_mult                         3.4087 3.3901      0.0185 1.0055
-sizing: open_min_rate                     0.1017 0.1038     -0.0022 0.9791
-sizing: reraise_mult                      3.2752 3.2799     -0.0048 0.9985
-sizing: bet_frac                          0.6733 0.6637      0.0096 1.0145
-sizing: postflop_raise_mult               3.1631 3.1975     -0.0344 0.9893
-sizing: allin_rate                        0.0515 0.0483      0.0033 1.0676
-flow: decisions per hand                  7.8707 7.9143     -0.0436 0.9945
-flow: hands reaching the flop             0.5249 0.5246      0.0003 1.0006
-flow: hands reaching showdown             0.1777 0.1835     -0.0058 0.9682
-flow: saw flop (per player-hand)          0.2496 0.2510     -0.0014 0.9943
-flow: WTSD (showdown | saw flop)          0.3047 0.3122     -0.0075 0.9759
-flow: all-in share of bets/raises         0.0515 0.0483      0.0033 1.0676
-actions flop, facing a bet: bet/raise     0.1118 0.1105      0.0013 1.0121
-actions flop, facing a bet: check/call    0.3469 0.3458      0.0011 1.0033
-actions flop, facing a bet: fold          0.5413 0.5438     -0.0025 0.9954
-actions flop, not facing: bet/raise       0.3748 0.3731      0.0017 1.0047
-actions flop, not facing: check/call      0.6252 0.6260     -0.0009 0.9986
+stats: vpip                               0.3072 0.3051      0.0021 1.0070
+stats: pfr                                0.1648 0.1639      0.0010 1.0060
+stats: threebet                           0.0571 0.0583     -0.0012 0.9798
+stats: limp                               0.1217 0.1222     -0.0005 0.9962
+stats: fold_to_3bet                       0.4657 0.4620      0.0037 1.0080
+stats: cbet                               0.6384 0.6453     -0.0069 0.9893
+stats: af                                 2.2188 2.1709      0.0479 1.0221
+sizing: open_mult                         3.3974 3.3901      0.0072 1.0021
+sizing: open_min_rate                     0.1031 0.1038     -0.0008 0.9926
+sizing: reraise_mult                      3.2658 3.2799     -0.0142 0.9957
+sizing: bet_frac                          0.6689 0.6632      0.0057 1.0086
+sizing: postflop_raise_mult               3.1257 3.1975     -0.0717 0.9776
+sizing: allin_rate                        0.0519 0.0483      0.0037 1.0758
+flow: decisions per hand                  7.8970 7.9143     -0.0173 0.9978
+flow: hands reaching the flop             0.5287 0.5246      0.0041 1.0078
+flow: hands reaching showdown             0.1823 0.1835     -0.0012 0.9933
+flow: saw flop (per player-hand)          0.2517 0.2510      0.0006 1.0026
+flow: WTSD (showdown | saw flop)          0.3089 0.3122     -0.0033 0.9894
+flow: all-in share of bets/raises         0.0519 0.0483      0.0037 1.0758
+actions flop, facing a bet: bet/raise     0.1055 0.1105     -0.0049 0.9555
+actions flop, facing a bet: check/call    0.3447 0.3458     -0.0011 0.9969
+actions flop, facing a bet: fold          0.5497 0.5438      0.0060 1.0110
+actions flop, not facing: bet/raise       0.3712 0.3731     -0.0019 0.9950
+actions flop, not facing: check/call      0.6288 0.6260      0.0027 1.0044
 actions flop, not facing: fold            0.0000 0.0009     -0.0009 0.0000
-actions preflop, facing a bet: bet/raise  0.1593 0.1577      0.0016 1.0101
-actions preflop, facing a bet: check/call 0.1670 0.1710     -0.0041 0.9763
-actions preflop, facing a bet: fold       0.6737 0.6712      0.0025 1.0037
-actions preflop, not facing: bet/raise    0.1700 0.1657      0.0043 1.0259
-actions preflop, not facing: check/call   0.8300 0.8316     -0.0016 0.9980
-actions preflop, not facing: fold         0.0000 0.0027     -0.0027 0.0000
-actions river, facing a bet: bet/raise    0.0740 0.0778     -0.0037 0.9518
-actions river, facing a bet: check/call   0.3665 0.3809     -0.0144 0.9623
-actions river, facing a bet: fold         0.5595 0.5414      0.0181 1.0334
-actions river, not facing: bet/raise      0.3599 0.3618     -0.0019 0.9948
-actions river, not facing: check/call     0.6401 0.6366      0.0035 1.0055
+actions preflop, facing a bet: bet/raise  0.1588 0.1576      0.0012 1.0077
+actions preflop, facing a bet: check/call 0.1689 0.1676      0.0013 1.0077
+actions preflop, facing a bet: fold       0.6723 0.6748     -0.0025 0.9963
+actions preflop, not facing: bet/raise    0.1702 0.1681      0.0021 1.0125
+actions preflop, not facing: check/call   0.8298 0.8294      0.0004 1.0005
+actions preflop, not facing: fold         0.0000 0.0025     -0.0025 0.0000
+actions river, facing a bet: bet/raise    0.0795 0.0778      0.0017 1.0221
+actions river, facing a bet: check/call   0.3769 0.3809     -0.0040 0.9895
+actions river, facing a bet: fold         0.5436 0.5414      0.0023 1.0042
+actions river, not facing: bet/raise      0.3569 0.3618     -0.0049 0.9864
+actions river, not facing: check/call     0.6431 0.6366      0.0065 1.0102
 actions river, not facing: fold           0.0000 0.0016     -0.0016 0.0000
-actions turn, facing a bet: bet/raise     0.1018 0.0966      0.0052 1.0535
-actions turn, facing a bet: check/call    0.4156 0.4387     -0.0231 0.9474
-actions turn, facing a bet: fold          0.4826 0.4647      0.0179 1.0385
-actions turn, not facing: bet/raise       0.3689 0.3669      0.0020 1.0055
-actions turn, not facing: check/call      0.6311 0.6327     -0.0015 0.9976
+actions turn, facing a bet: bet/raise     0.0948 0.0966     -0.0018 0.9811
+actions turn, facing a bet: check/call    0.4212 0.4387     -0.0175 0.9602
+actions turn, facing a bet: fold          0.4840 0.4647      0.0193 1.0415
+actions turn, not facing: bet/raise       0.3681 0.3669      0.0013 1.0035
+actions turn, not facing: check/call      0.6319 0.6327     -0.0008 0.9987
 actions turn, not facing: fold            0.0000 0.0005     -0.0005 0.0000
 ```
 
@@ -79,10 +79,10 @@ Real players differ from each other; the model players are one model whose only 
 
 ```
            players    p10    p50    p90
-sim VPIP   13.0000 0.1932 0.2533 0.4826
-sim PFR    13.0000 0.1203 0.1732 0.2386
-sim AF     13.0000 1.3833 2.1111 3.0850
-real VPIP 173.0000 0.1823 0.2294 0.3147
+sim VPIP   13.0000 0.1851 0.2339 0.4943
+sim PFR    13.0000 0.0991 0.1826 0.2170
+sim AF     13.0000 1.4048 2.5000 4.7048
+real VPIP 173.0000 0.1823 0.2294 0.3135
 real PFR  173.0000 0.1237 0.1671 0.2153
 real AF   172.0000 1.6781 2.8000 5.2450
 ```
@@ -93,12 +93,12 @@ Seated profiles grouped by their real VPIP (all their hands in the data). Per gr
 
 ```
           seated player-hands   players  VPIP sim  VPIP real  PFR sim  PFR real  limp sim  limp real  3-bet sim  3-bet real  fold to 3-bet sim  fold to 3-bet real  c-bet sim  c-bet real  AF sim  AF real
-0%-15%               490.0000   16.0000    0.1224     0.1402   0.0898    0.0935    0.0293     0.0386     0.0340      0.0389             0.5000              0.5861     0.6875      0.6416  3.3333   3.3386
-15%-20%            12515.0000  401.0000    0.1869     0.1815   0.1429    0.1392    0.0188     0.0197     0.0575      0.0521             0.5487              0.5450     0.6275      0.6246  2.6294   2.9567
-20%-25%            44877.0000 1643.0000    0.2213     0.2254   0.1626    0.1689    0.0274     0.0295     0.0575      0.0618             0.5648              0.5461     0.6415      0.6367  2.6000   2.8706
-25%-35%            43578.0000 1729.0000    0.2794     0.2872   0.1748    0.1853    0.0762     0.0757     0.0652      0.0659             0.4973              0.4819     0.6531      0.6554  2.3581   2.7525
-35%-50%            26770.0000 1343.0000    0.3948     0.4158   0.1604    0.1673    0.2250     0.2440     0.0502      0.0518             0.3303              0.3287     0.6256      0.6274  2.0524   2.2994
-50%-101%           17269.0000 1079.0000    0.5470     0.6063   0.1756    0.1828    0.3785     0.4380     0.0595      0.0610             0.2463              0.2000     0.6701      0.6846  2.0319   2.3859
+0%-15%               530.0000   27.0000    0.1528     0.1370   0.0906    0.0909    0.0456     0.0363     0.0237      0.0372             0.7500              0.5817     0.6667      0.6393  3.7143   3.2268
+15%-20%            13635.0000  420.0000    0.1873     0.1823   0.1404    0.1377    0.0223     0.0200     0.0528      0.0511             0.6154              0.5299     0.6047      0.6174  2.7694   2.8942
+20%-25%            44566.0000 1641.0000    0.2188     0.2257   0.1612    0.1695    0.0277     0.0287     0.0570      0.0622             0.5708              0.5464     0.6273      0.6364  2.6288   2.8637
+25%-35%            44410.0000 1777.0000    0.2858     0.2866   0.1738    0.1832    0.0836     0.0757     0.0623      0.0655             0.4833              0.4768     0.6547      0.6536  2.3222   2.7431
+35%-50%            27015.0000 1382.0000    0.4099     0.4152   0.1624    0.1689    0.2380     0.2352     0.0533      0.0524             0.3196              0.3218     0.6291      0.6283  2.1029   2.2991
+50%-101%           15438.0000  969.0000    0.5556     0.6038   0.1780    0.1828    0.3816     0.4230     0.0546      0.0597             0.2759              0.2071     0.6564      0.6768  1.8913   2.3703
 ```
 
 ## Win rate by position (simulation; zero-sum, no rake)
@@ -106,9 +106,9 @@ Seated profiles grouped by their real VPIP (all their hands in the data). Per gr
 ```
           hands   bb/100     se
 position                       
-SB        30000 -19.7333 6.1859
-BB        30000 -27.8416 6.3502
-HJ        30000  -0.2327 5.6464
-CO        30000  17.0529 5.8636
-BTN       30000  30.7546 6.1201
+SB        30000 -24.7869 5.7528
+BB        30000 -36.7067 5.9332
+HJ        30000  13.3280 5.4916
+CO        30000  18.7516 5.7280
+BTN       30000  29.4139 6.1922
 ```
