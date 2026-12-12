@@ -25,6 +25,8 @@ python -m poker_player.cli play     # interactive
 From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
 Simulate model players at a table: `python scripts/simulate.py --site PS --stakes 100NLH --hands 30000 --out reports/sim/x`
 (needs the data for real-player profiles; see docs/data.md).
+Blind review, can you tell the model from real players: `python scripts/review_hands.py make` then `review`, then
+`score` (needs the data; spots go to reviews/, which is gitignored).
 
 ## Rebuilding the data and models
 
@@ -59,7 +61,7 @@ The rest of this README is the project's working notes (decisions, experiments, 
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 114 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 122 tests should pass (API tests skip without models/).
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -699,6 +701,22 @@ The rest of this README is the project's working notes (decisions, experiments, 
   test 1.10 (preflop ~3x 41.9 vs 40.8%, a few high-volume test players): test-player specific, model unchanged;
   threshold choice left to the user. Rerun (all 8 setups, new seeding + 600 files): within 10% PS 100NL 93% (all-in
   +11%), PS 25NL 93% (limp +10%), PS 400NL / FTP / ONG / PTY / ABS 100%, iPoker 86%. Min-open now within 7% everywhere.
+- Metrics approved by the user (task 1.5, 2026-12-12): docs/metrics.md kept as written; the size-bucket share miss
+  (1.1 pt vs <= 1 pt, test only) is accepted.
+- Blind human review tool (task 7.4, 2026-12-12; poker_player/review.py, scripts/review_hands.py, tests/test_review.py).
+  make: test-split decisions rebuilt as GameStates like eval_api.py (stats from earlier hands), model samples one
+  action, spots where model and real read the same are dropped and counted (~40-60% per street), streets balanced;
+  review: terminal, two options in random order, a / b / t (can't tell), undo, resumable (answers.json); score:
+  share of decided spots where the reviewer picked the real player, Wilson 95% CI, by street / site / model action;
+  aggregate report only. Fairness found while building it: (1) card status is selected on how the hand ended: shown
+  cards = reached showdown (real action never a fold, lines passive: model raised in 17 of 40 card spots vs real 6),
+  hidden on ABS/ONG/PTY = did not (real folded 11 vs model 3 of 40). Default --cards hide: all spots, no cards, model
+  without cards (unbiased); --cards show keeps card spots with the model resampled until it does not fold (lower
+  bound). (2) Amounts: model sizes are not round (postflop < 10 bb on a half bb: real 15%, model 45%), so both
+  options are rounded the same way (preflop 0.5 bb under 10 bb, else 1 bb, 5 bb above 50 bb). The API's sampled
+  sizes themselves are not snapped to round numbers (a small known difference). (3) Preflop check: an apparent fold
+  deficit in a 147-spot set was noise; on 1,657 preflop test spots P(fold) 65.7% vs real 66.4%, raise 15.6 vs 15.4%.
+  Set reviews/r1 (80 spots, seed 0) is ready for the user to answer.
 - GitHub test runs (task 0.6, 2026-12-12): .github/workflows/tests.yml runs pytest on every push to main and every pull
   request (also by hand: Actions tab -> tests -> Run workflow). Ubuntu, Python 3.12, CPU-only torch, packages pinned
   in requirements-ci.txt to this machine's versions; models from the release in download_models.py, cached per release.

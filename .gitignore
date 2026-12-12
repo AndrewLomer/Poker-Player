@@ -11,3 +11,6 @@ dist/
 reports/sim/*/hands.phhs
 reports/sim/*/hands.parquet
 reports/sim/*/decisions.parquet
+
+# blind review sets (real hands; only aggregate reports go in reports/)
+reviews/

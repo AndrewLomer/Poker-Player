@@ -1,6 +1,6 @@
 # Success metrics
 
-Draft for v0.1 (2026-12-09). Sheet task 1.5.
+v0.1 (drafted 2026-12-09, approved 2026-12-12). Sheet task 1.5.
 
 **Caveat on the thresholds:** they were written down only after the results were known. They record the level v0.1
 reaches and set a floor for later versions not to fall below. They are not a target that was set in advance.
@@ -24,7 +24,7 @@ nats per decision; lower is better.
 |---|---|---|---|
 | Log loss vs lookup table | ≥ 20% lower | sizing_v2 0.910 vs 1.481 (−39%) | reports/sizing/sizing_v2.md |
 | Exact bucket / within one bucket | reported | 64.4% / 85.9% | same |
-| Bucket share per context, predicted vs actual | within 1 pt | **not met:** largest difference 1.1 pt (preflop ~3x opens, 42.0% predicted vs 40.8% real); 0.9 pt before the posted-blind fix | same |
+| Bucket share per context, predicted vs actual | within 1 pt | **not met:** largest difference 1.1 pt (preflop ~3x opens, 42.0% predicted vs 40.8% real); 0.9 pt before the posted-blind fix. The miss is specific to the test players: 0.21 pt on 10.4M training-period rows the model never fit, 0.53 pt on validation. Kept as written and accepted. | same |
 | Amount inside the chosen bucket | simulated average sizes within 5% of real | postflop raise 3.09× vs 3.10×, bet 0.61 vs 0.60 pot, open 3.36× vs 3.35× (PS 100NL) | reports/sim/ps_100nl_within |
 
 ## 3. Calibration
@@ -117,7 +117,7 @@ subset of the player's real hands (`Profiles.history`), which moved the PS 100NL
 - **Heads-up blind order:** correct on real data (`scripts/check_headsup.py`).
 - **Simulated hands are complete:** every hand is zero-sum and replays in pokerkit to the same chips
   (`tests/test_sim.py`).
-- **Test suite:** 114 tests pass (`pytest`).
+- **Test suite:** 122 tests pass (`pytest`).
 
 ## Not measured yet
 
