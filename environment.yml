@@ -15,6 +15,7 @@ dependencies:
       - jupyter
       - ipykernel
       - pytest
+      - pyyaml
       # GPU build (RTX 50xx needs CUDA 12.8+); on a CPU-only machine drop the index line
       - --extra-index-url https://download.pytorch.org/whl/cu128
       - torch

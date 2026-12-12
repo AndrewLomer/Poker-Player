@@ -1,5 +1,7 @@
 # Poker Player
 
+[![tests](https://github.com/AndrewLomer/Poker-Player/actions/workflows/tests.yml/badge.svg)](https://github.com/AndrewLomer/Poker-Player/actions/workflows/tests.yml)
+
 Model that imitates what human No-Limit Hold'em **cash-game** players actually do
 (behavioral cloning), NOT what GTO says. Switched from tournaments to cash because
 public cash data is far easier to get.
@@ -682,4 +684,9 @@ The rest of this README is the project's working notes (decisions, experiments, 
   reference: a poster checking their option counted as a limp. The sim side barely moved (limps +0-1 pt). Largest
   gaps now: min-open (PS 400NL +14%, PTY -15%, PS 100NL -10%), all-in share +8-11% (most sites), iPoker showdown
   -19% / WTSD -14% (no real stacks). ABS fell to 93% on all-in share (+11%, was +9%).
+- GitHub test runs (task 0.6, 2026-12-12): .github/workflows/tests.yml runs pytest on every push to main and every pull
+  request (also by hand: Actions tab -> tests -> Run workflow). Ubuntu, Python 3.12, CPU-only torch, packages pinned
+  in requirements-ci.txt to this machine's versions; models from the release in download_models.py, cached per release.
+  No hand data needed (no test reads data/). Checked locally in a fresh venv + clean checkout: 110 pass, 19 s. Found:
+  PyYAML (scripts/train.py) was missing from environment.yml (added). tabulate is optional (train_sizing.py falls back).
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).
