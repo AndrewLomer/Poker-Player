@@ -175,7 +175,7 @@ def _table(P: Predictor, base: dict, acts: list[str], hole: dict[int, str]) -> l
                 and st.stacks[i] == 0), ("to act", st.actor_index == i)] if on]
         cards = f"  {hole[i + 1]}" if i + 1 in hole else ""
         rows.append(f"  p{i + 1} {pos.get(i, ''):6} stack {stack:>8}{bet}{cards}" + (f"  ({', '.join(tags)})" if tags else ""))
-    board = "".join(str(c[0]) if isinstance(c, list) else str(c) for c in st.board_cards)
+    board = "".join(repr(c[0]) if isinstance(c, list) else repr(c) for c in st.board_cards)
     rows.append(f"  pot {float(st.total_pot_amount):g}" + (f"  board {board}" if board else ""))
     return rows
 
@@ -201,7 +201,7 @@ def _describe(d, drawn: bool = False) -> str:
     what = {"fold": "folds", "check": "checks", "call": f"calls {d.amount:g}" if d.amount else "calls",
             "bet": f"bets {d.amount:g}" if d.amount is not None else "bets all-in",
             "raise": f"raises to {d.amount:g}" if d.amount is not None else "raises all-in"}[d.action]
-    p = d.action_probs.get({"check": "call", "bet": "raise"}.get(d.action, d.action))
+    p = d.action_probs.get(d.action, d.action_probs.get({"check": "call", "bet": "raise"}.get(d.action, d.action)))
     return f"  p{d.player} ({d.position}) {what}" + (f"  ({p:.0%})" if p is not None else "") \
         + ("  [cards]" if d.used_cards else "") + ("  [drawn: no cards]" if drawn else "")
 

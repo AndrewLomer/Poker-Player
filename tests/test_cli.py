@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 from test_predict import have_models
@@ -52,6 +53,11 @@ def test_play_show_lists_stacks_and_pot(monkeypatch, capsys):
     assert rows[1][:4] == ["p2", "BB", "stack", "0"] and "(all-in)" in rows[1]      # called 960 all-in
     assert rows[2][:4] == ["p3", "CO", "stack", "17"]                                    # 17 uncalled chips back
     assert rows[0][-1] == "(folded)" and rows[4] == ["pot", "1950"]
+    lines = iter(["p3 f", "p4 f", "p5 f", "p6 cc", "p1 cc", "p2 cc", "d db Ks8h4d", "show", "auto", "quit"])
+    assert main(["play", "--reasons", "0"]) == 0
+    out = capsys.readouterr().out
+    assert "pot 3  board Ks8h4d" in out
+    assert all(re.search(r"\(\d+%\)", r) for r in out.splitlines() if re.match(r"  p\d \(\w+\) (checks|bets)", r))
 
 
 @pytest.mark.skipif(not have_models, reason="trained models not present")
