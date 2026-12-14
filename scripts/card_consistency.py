@@ -30,8 +30,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from poker_player.cards import CLASS_NAMES, CLASS_PRIOR, N_CLASSES  # noqa: E402
 from train_cards import CardNet, Prep, predict  # noqa: E402
+
+from poker_player.cards import CLASS_NAMES, CLASS_PRIOR  # noqa: E402
 
 
 def load_card_model(path: Path, dev: str):

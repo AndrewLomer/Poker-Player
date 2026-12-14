@@ -2,7 +2,7 @@ import math
 
 import pandas as pd
 
-from poker_player.features import board_features, BOARD_COLS, build_features, history_features, HISTORY_COLS, labels
+from poker_player.features import BOARD_COLS, HISTORY_COLS, board_features, build_features, history_features, labels
 
 
 def test_board_texture():

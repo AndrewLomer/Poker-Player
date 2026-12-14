@@ -291,7 +291,7 @@ class TrajModel:
     def predict(self, X: np.ndarray, hole: list[str], boards: list[str | None]) -> np.ndarray:
         """n x 3 for known hole cards ('AhKd') and the board at each decision ('' / None preflop)."""
         from poker_player.cards import hand_class
-        from poker_player.combos import boards_tensor, combo_index, combo_features
+        from poker_player.combos import boards_tensor, combo_features, combo_index
         from poker_player.trajnet import card_numeric, combo_classes
 
         torch = self.torch
@@ -322,7 +322,7 @@ class TrajModel:
         """n x 15 P(size bucket | hole cards, x) from the size head (sizes=True models), given the size model's
         n x 15 probabilities `base` (models/sizing_v2, impossible buckets zero) as the offset."""
         from poker_player.cards import hand_class
-        from poker_player.combos import boards_tensor, combo_index, combo_features
+        from poker_player.combos import boards_tensor, combo_features, combo_index
         from poker_player.trajnet import card_numeric, combo_classes
 
         torch = self.torch

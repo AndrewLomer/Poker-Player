@@ -26,9 +26,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from train_sizing import neighbors_ok  # noqa: E402
+
 from poker_player.handstrength import HS_COLS  # noqa: E402
 from poker_player.sizing import ALLIN, CARD_COLS, POST_BET, PREFLOP, SIZE_CLASSES, card_features, context, renormalize  # noqa: E402
-from train_sizing import neighbors_ok  # noqa: E402
 
 BET_MID = np.array([0.33, 0.5, 0.7, 1.0, 1.5])     # rough pot fraction per postflop bet bucket
 
@@ -99,7 +100,7 @@ def main() -> None:
     ctx = context(np.zeros(len(te[2]), bool), te[0][:, cols.index("facing_bet")] > 0)
     models, preds = {}, {}
     for name, with_cards in [("public", False), ("cards", True)]:
-        def mat(d):
+        def mat(d, with_cards=with_cards):
             return np.hstack([d[0], card_features(d[1])]) if with_cards else d[0][:, :pub_k]
         fn = (cols + CARD_COLS) if with_cards else cols[:pub_k]
         cf = list(cats) + (["hand_class"] if with_cards else [])

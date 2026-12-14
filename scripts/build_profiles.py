@@ -129,7 +129,7 @@ def main() -> None:
                          "(iPoker: every hand's table is 'HandHQ')")
     ap.add_argument("--min-stack-share", type=float, default=0.9,
                     help="write stacks only if at least this share of player-hands has a known stack (iPoker: "
-                         "~2%, and only for players who later go all-in, so they are not used)")
+                         "~2%%, and only for players who later go all-in, so they are not used)")
     a = ap.parse_args()
     t0 = time.time()
     seat_sites = a.site in SEAT_COUNT_SITES

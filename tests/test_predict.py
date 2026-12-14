@@ -26,7 +26,7 @@ def test_ipf_matches_both_margins():
 
 
 def test_action_tokens_pot_fractions():
-    from poker_player.seqnet import L, POS, parse
+    from poker_player.seqnet import POS, L, parse
     T, A = parse("UTG:F CO:R3.0 BTN:C SB:F BB:C / BB:X CO:B4.5 BTN:R12.0", "BB")
     assert (T[:L - 8] == 0).all()                                     # right-aligned, padding first
     assert [POS[p - 1] for p in T[L - 8:, 0]] == ["UTG", "CO", "BTN", "SB", "BB", "BB", "CO", "BTN"]
@@ -185,7 +185,7 @@ def test_predict_batch_matches_predict(predictor):
                     reason="trained models not present")
 def test_sampled_sizes_are_real_sizes_inside_the_bucket(predictor):
     """mode='sample': the amount is a real size drawn from the chosen bucket; argmax / `sizes`: its median."""
-    from poker_player.sizing import size_bucket, SIZE_CLASSES
+    from poker_player.sizing import SIZE_CLASSES, size_bucket
     s = state(players=[{"stack": 300}] * 6,
               actions=["p3 f", "p4 f", "p5 cbr 2.5", "p6 f", "p1 f", "p2 cc", "d db Qh7d2c", "p2 cc", "p5 cbr 3.5"])
     rng = np.random.default_rng(0)

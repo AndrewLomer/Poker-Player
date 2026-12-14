@@ -25,7 +25,7 @@ def test_simulated_hands_are_complete_and_zero_sum(tmp_path):
     from pokerkit import HandHistory
 
     from poker_player.predict import Predictor
-    from poker_player.sim import History, STAT_ROW_COLS, phh, simulate, table_stats
+    from poker_player.sim import STAT_ROW_COLS, History, phh, simulate, table_stats
     P = Predictor()
     out = list(simulate(P, "PS", "100NLH", n_players=6, hands=24, tables=8, seed=1))
     hands = [h for h, _ in out]

@@ -47,7 +47,6 @@ def test_hand_ranks_match_pokerkit():
     import random
     import warnings
 
-    import torch
     from pokerkit import StandardHighHand
 
     from poker_player.combos import COMBO_CARDS, boards_tensor, hand_ranks

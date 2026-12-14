@@ -40,7 +40,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from poker_player.features import player_bucket  # noqa: E402
-from poker_player.predict import GameState, Predictor, SIZE_CLASSES  # noqa: E402
+from poker_player.predict import SIZE_CLASSES, GameState, Predictor  # noqa: E402
 from poker_player.sizing import size_bucket  # noqa: E402
 
 EPS = 1e-6

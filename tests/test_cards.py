@@ -28,6 +28,7 @@ def test_preflop_equity_order():
 def test_correct_range_properties():
     import numpy as np
     import torch
+
     from poker_player.cards import correct_range, strength_z
     h = torch.tensor(strength_z(), dtype=torch.float32)
     rng = np.random.default_rng(0)
@@ -48,6 +49,7 @@ def test_correct_range_properties():
 def test_correct_range_offset_and_gradient():
     import numpy as np
     import torch
+
     from poker_player.cards import correct_range, strength_z
     h = torch.tensor(strength_z(), dtype=torch.float32)
     Q = torch.tensor(np.random.default_rng(1).dirichlet(np.ones(N_CLASSES), size=3), dtype=torch.float32)
@@ -71,6 +73,7 @@ def test_monotone_fold_penalty():
 
     sys.path.insert(0, "scripts")
     from train_policy import MonotoneFold
+
     from poker_player.cards import NAME_TO_CLASS, strength_z
 
     mono = MonotoneFold(1.5, "cpu")

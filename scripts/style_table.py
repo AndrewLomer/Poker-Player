@@ -32,7 +32,8 @@ sys.path.insert(0, str(ROOT))
 
 from poker_player.features import EVENT_COLS, hand_events  # noqa: E402
 from poker_player.sim import SEAT_COUNT_SITES, STAT_ROW_COLS, Profiles, simulate  # noqa: E402
-from poker_player.styles import classify, names as style_names, style_stats  # noqa: E402
+from poker_player.styles import classify, style_stats  # noqa: E402
+from poker_player.styles import names as style_names
 
 CHECK = {"VPIP": ("vpip", "hands", "vpip"), "PFR": ("pfr", "hands", "pfr"), "limp": ("limp", "limp_opp", "limp"),
          "3-bet": ("tb", "tb_opp", "threebet"), "fold to 3-bet": ("f3b", "f3b_opp", "fold_to_3bet"),

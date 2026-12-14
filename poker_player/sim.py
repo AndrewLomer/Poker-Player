@@ -30,9 +30,9 @@ table_stats(decision rows) computes the comparison metrics; the same function is
 from __future__ import annotations
 
 import warnings
+from collections.abc import Iterator
 from decimal import Decimal
 from pathlib import Path
-from typing import Iterator
 
 import numpy as np
 import pandas as pd
@@ -120,7 +120,7 @@ class Profiles:
             self.stacks = [by.get(name, pooled) for name in self.player]
 
     @classmethod
-    def from_styles(cls, styles: list[str], site: str, stakes: str, hands: int = 1000) -> "Profiles":
+    def from_styles(cls, styles: list[str], site: str, stakes: str, hands: int = 1000) -> Profiles:
         """One profile per real-data style (poker_player.styles): its per-hand counts x `hands` as whole counts.
         Seat them with Table(seat_profiles=...): the seat keeps its style for the whole run (stats still update)."""
         from poker_player.styles import per_hand

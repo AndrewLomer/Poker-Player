@@ -26,7 +26,8 @@ from collections import Counter
 from poker_player.explain import explain, format_explain
 from poker_player.features import SITES, STAKES
 from poker_player.predict import GameState, Predictor
-from poker_player.styles import names as style_names, style_stats
+from poker_player.styles import names as style_names
+from poker_player.styles import style_stats
 
 BAR = 30
 

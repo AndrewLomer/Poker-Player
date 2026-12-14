@@ -9,10 +9,11 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "scripts"))
+from train_traj import Split, evaluate  # noqa: E402
+
 from poker_player.combos import hand_ranks  # noqa: E402
 from poker_player.nets import Prep  # noqa: E402
 from poker_player.trajnet import TrajNet  # noqa: E402
-from train_traj import Split, evaluate  # noqa: E402
 
 CACHE = ROOT / "logs" / "syn_diag_cache"
 CACHE.mkdir(parents=True, exist_ok=True)

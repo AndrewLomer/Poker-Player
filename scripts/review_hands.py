@@ -59,9 +59,8 @@ STREETS = ["preflop", "flop", "turn", "river"]
 
 def candidates(folder: str, raw: str, cutoff: str) -> list[dict]:
     """Every test-player decision in one raw file, as a spot plus the GameState arguments and the real action."""
-    from pokerkit import HandHistory
-
     from eval_api import PSTATS, SSTATS, stats_dict
+    from pokerkit import HandHistory
 
     name = Path(raw).name.replace(" ", "_").replace(".phhs", ".parquet")
     dec = pd.read_parquet(ROOT / "data/processed/decisions_v2" / folder / name,

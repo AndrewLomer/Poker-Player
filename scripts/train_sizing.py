@@ -26,8 +26,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from poker_player.sizing import (ALLIN, CONTEXTS, N_SIZES, POST_BET, PREFLOP, SIZE_CLASSES,  # noqa: E402
-                                 context, renormalize)
+from poker_player.sizing import ALLIN, CONTEXTS, N_SIZES, POST_BET, PREFLOP, SIZE_CLASSES, context, renormalize  # noqa: E402
 
 
 def load(root: Path, split: str, k: int, n: int, limit: int | None = None) -> dict:

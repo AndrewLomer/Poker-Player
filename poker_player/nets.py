@@ -46,7 +46,7 @@ class Prep:
         return num, cat
 
     @classmethod
-    def from_state(cls, state: dict) -> "Prep":
+    def from_state(cls, state: dict) -> Prep:
         """Rebuild from Prep.state() (a model's meta.json "prep")."""
         p = cls.__new__(cls)
         for k, v in state.items():

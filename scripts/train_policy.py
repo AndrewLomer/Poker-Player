@@ -33,15 +33,15 @@ import numpy as np
 import pandas as pd
 import torch
 import torch.nn.functional as F
-from torch import nn
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from card_consistency import grid, load_card_model  # noqa: E402
-from poker_player.cards import CLASS_NAMES, CLASS_PRIOR, N_CLASSES, NAME_TO_CLASS, strength_z  # noqa: E402
 from train_cards import Prep, predict  # noqa: E402
+
+from poker_player.cards import CLASS_NAMES, CLASS_PRIOR, N_CLASSES, NAME_TO_CLASS, strength_z  # noqa: E402
 from poker_player.nets import SPOTS, PolicyNet, spot_of  # noqa: E402,F401
 
 PREMIUM = ["AA", "KK", "QQ", "JJ", "AKs", "AKo"]
@@ -225,7 +225,7 @@ def main() -> None:
     steps = args.epochs * (n // args.batch)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=args.lr, total_steps=steps, pct_start=0.1)
 
-    def val_loss():
+    def val_loss(V=V):
         model.eval()
         tot = 0.0
         with torch.no_grad():
@@ -263,7 +263,7 @@ def main() -> None:
             best = v
             torch.save(model.state_dict(), out / "model.pt")
     model.load_state_dict(torch.load(out / "model.pt"))
-    del T, V
+    del T, V, val_loss
     torch.cuda.empty_cache()
     (out / "meta.json").write_text(json.dumps({"columns": cols, "categories": cats, "args": vars(args),
                                                "prep": prep.state(), "n_num": len(prep.num_idx) + len(prep.miss_idx),

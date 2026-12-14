@@ -37,11 +37,18 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from poker_player.cards import CLASS_NAMES, NAME_TO_CLASS  # noqa: E402
+from poker_player.cards import NAME_TO_CLASS  # noqa: E402
 from poker_player.combos import N_COMBOS  # noqa: E402
 from poker_player.nets import Prep  # noqa: E402
-from poker_player.trajnet import (ShowModel, TrajNet, combo_bits, combo_classes, dominance_edges,  # noqa: E402
-                                  mono_penalty, river_mono_penalty, showdown_logterm)
+from poker_player.trajnet import (  # noqa: E402
+    ShowModel,
+    TrajNet,
+    combo_bits,
+    dominance_edges,
+    mono_penalty,
+    river_mono_penalty,
+    showdown_logterm,
+)
 
 
 class Split:
@@ -190,7 +197,7 @@ def evaluate(model, D: Split, dev, main_p: np.ndarray | None, bs=1024):
     bits = combo_bits(dev)
     N = len(D.y)
     pred = np.zeros((N, 3), np.float32)
-    true_lp, prior_lp, tr_nll = np.full(D.T, np.nan), np.full(D.T, np.nan), np.zeros(D.T)
+    true_lp, prior_lp = np.full(D.T, np.nan), np.full(D.T, np.nan)
     size_ll, size_base = np.full(N, np.nan), np.full(N, np.nan)     # per bet/raise row: -log P(size), model / offset
     for i in range(0, D.T, bs):
         tids = np.arange(i, min(i + bs, D.T))
@@ -384,7 +391,7 @@ def main() -> None:
                             sizer=sizer)
     order = [ci for ep in range(args.epochs)
              for ci in (([0] + list(rng.permutation(np.arange(1, len(chunks))))) if ep == 0 else rng.permutation(len(chunks)))]
-    loaded = {0: tr}
+    loaded, fut = {0: tr}, None
     step, hist, stop, run, run_m, run_r, n_dec = 0, [], False, 0.0, 0.0, 0.0, 0
     for oi, ci in enumerate(order):
         ep = oi // len(chunks)

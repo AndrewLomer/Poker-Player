@@ -13,9 +13,10 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "scripts"))
+from train_traj import Split, evaluate  # noqa: E402
+
 from poker_player.nets import Prep  # noqa: E402
 from poker_player.trajnet import TrajNet  # noqa: E402
-from train_traj import Split, evaluate  # noqa: E402
 
 
 def main():
@@ -44,7 +45,6 @@ def main():
     street = X[:, cols.index("street")].astype(int)
     facing = X[:, cols.index("facing_bet")] > 0
     first = np.zeros(len(D.y), bool); first[D.start[:-1]] = True
-    shown_dec = np.repeat(D.combo >= 0, D.len)
     rows = []
     for s in range(4):
         for f in [False, True]:
@@ -56,11 +56,11 @@ def main():
                 r = {"street": ["pre", "flop", "turn", "river"][s], "facing": f, "rows": int(m.sum())}
                 for j, nm in enumerate(["fold", "call", "raise"]):
                     r[f"{nm} act"] = act[j]; r[f"{nm} traj"] = ev["pred"][m, j].mean(); r[f"{nm} main"] = mp[m, j].mean()
-                ll = lambda p: -np.log(np.clip(p[np.arange(m.sum()), D.y[m]], 1e-12, 1)).mean()  # noqa: E731
+                ll = lambda p, m=m: -np.log(np.clip(p[np.arange(m.sum()), D.y[m]], 1e-12, 1)).mean()  # noqa: E731
                 r["ll traj"], r["ll main"] = ll(ev["pred"][m]), ll(mp[m])
                 rows.append(r)
     for nm, m in [("ALL", np.ones(len(D.y), bool))] + [(f"street {s}", street == s) for s in range(4)]:
-        ll = lambda p: -np.log(np.clip(p[np.arange(m.sum()), D.y[m]], 1e-12, 1)).mean()  # noqa: E731
+        ll = lambda p, m=m: -np.log(np.clip(p[np.arange(m.sum()), D.y[m]], 1e-12, 1)).mean()  # noqa: E731
         print(f"{nm}: rows {m.sum()} traj {ll(ev['pred'][m]):.4f} main {ll(mp[m]):.4f} change {100 * (ll(ev['pred'][m]) / ll(mp[m]) - 1):+.2f}%")
     sh = ~np.isnan(ev["true_lp"])
     print(f"hand reading: {sh.sum()} shown, info gained {(ev['true_lp'] - ev['prior_lp'])[sh].mean():.3f} nats")
@@ -74,7 +74,7 @@ def main():
             m = (street == s) & (np.minimum(k, 3) == kk)
             if m.sum() < 200:
                 continue
-            ll = lambda p: -np.log(np.clip(p[np.arange(m.sum()), D.y[m]], 1e-12, 1)).mean()  # noqa: E731
+            ll = lambda p, m=m: -np.log(np.clip(p[np.arange(m.sum()), D.y[m]], 1e-12, 1)).mean()  # noqa: E731
             print(f"street {s} earlier own decisions {kk}{'+' if kk == 3 else ''}: rows {m.sum():7d} traj {ll(ev['pred'][m]):.4f} main {ll(mp[m]):.4f}")
 
 

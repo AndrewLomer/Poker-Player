@@ -1,7 +1,6 @@
 """What-if explanations (task 7.5): poker_player.explain and the CLI's --explain / why."""
 
 import pytest
-
 from test_predict import have_models
 
 pytestmark = pytest.mark.skipif(not have_models, reason="trained models not present")

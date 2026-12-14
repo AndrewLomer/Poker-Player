@@ -1,0 +1,20 @@
+# Lint settings (python -m ruff check .). Run by pre-commit (.pre-commit-config.yaml) and the GitHub test run.
+# No `ruff format`: the code is deliberately dense (long lines, `a = 1; b = 2`), and reformatting
+# every file would bury the history for no behaviour change.
+target-version = "py312"
+line-length = 120
+extend-exclude = ["data", "models", "logs", "dist", "reviews", "content", "*.ipynb"]
+
+[lint]
+# pyflakes, pycodestyle errors only (no style), bugbear, import order, pyupgrade
+select = ["F", "E4", "E7", "E9", "B", "I", "UP"]
+ignore = [
+    "E701", "E702",  # several statements on one line: house style
+    "E731",          # small lambdas assigned to names
+    "E741",          # l / I / O as names
+    "B905",          # zip() without strict=: arrays are checked for length where it matters
+    "B007",          # unused loop variable
+]
+
+[lint.per-file-ignores]
+"scripts/*" = ["E402"]  # some scripts put scripts/ on sys.path before importing siblings

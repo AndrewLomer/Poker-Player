@@ -13,7 +13,8 @@ spot's site x stakes where available, hands_seen 1000).
 from __future__ import annotations
 
 from poker_player.features import STAKES
-from poker_player.styles import names as style_names, style_stats
+from poker_player.styles import names as style_names
+from poker_player.styles import style_stats
 
 
 def _probs(d) -> tuple[float, float, float]:

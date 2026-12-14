@@ -4,7 +4,13 @@ import numpy as np
 import pandas as pd
 
 from poker_player.features import (
-    EVENT_COLS, PLAYER_STATS, STAT_DEF, hand_events, player_features, population_rates, prior_stats,
+    EVENT_COLS,
+    PLAYER_STATS,
+    STAT_DEF,
+    hand_events,
+    player_features,
+    population_rates,
+    prior_stats,
 )
 
 

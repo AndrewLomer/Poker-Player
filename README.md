@@ -13,6 +13,7 @@ conda env create -f environment.yml
 conda activate poker
 python scripts/download_models.py   # trained models (~100 MB) from the models-v7 GitHub release into models/
 pytest
+pre-commit install   # once: lint (ruff) and the no-data guard run on every commit
 ```
 
 ## Usage
@@ -69,6 +70,7 @@ The rest of this README is the project's working notes (decisions, experiments, 
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
 - Tests: `pytest` from the project root (pytest.ini sets pythonpath). 130 tests should pass (API tests skip without models/).
+- Lint: `ruff check .` (settings in ruff.toml; also in pre-commit and the GitHub run). No `ruff format`.
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -794,4 +796,12 @@ The rest of this README is the project's working notes (decisions, experiments, 
   in requirements-ci.txt to this machine's versions; models from the release in download_models.py, cached per release.
   No hand data needed (no test reads data/). Checked locally in a fresh venv + clean checkout: 110 pass, 19 s. Found:
   PyYAML (scripts/train.py) was missing from environment.yml (added). tabulate is optional (train_sizing.py falls back).
+- Tooling (task 0.4, 2026-12-14): ruff.toml (pyflakes, pycodestyle errors, bugbear, import order, pyupgrade; house
+  style kept: long lines and `a; b` allowed, no reformatting), .pre-commit-config.yaml (ruff, large files > 1.5 MB,
+  merge markers, YAML/JSON, and a hook that refuses data/, data.7z, models/, logs/, reviews/), a lint job in
+  .github/workflows/tests.yml (ruff pinned in requirements-ci.txt), .vscode/ (poker interpreter, pytest, ruff
+  extension, data folders out of search). First run: 83 findings, all fixed: 59 automatic (import order, unused
+  imports, quoted annotations), dead locals, loop variables bound in closures (all were called in the same iteration,
+  so no behaviour change), `fut` / `V` scoping in train_traj / train_policy (false positives, made explicit). One real
+  bug, found by running every script's --help: build_profiles.py --help crashed on an unescaped % (fixed).
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

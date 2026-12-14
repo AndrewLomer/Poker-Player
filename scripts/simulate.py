@@ -39,7 +39,13 @@ sys.path.insert(0, str(ROOT))
 
 from poker_player.features import EVENT_COLS, hand_events  # noqa: E402
 from poker_player.sim import (  # noqa: E402
-    SEAT_COUNT_SITES, STAT_ROW_COLS, Profiles, phh, simulate, table_stats, win_rates,
+    SEAT_COUNT_SITES,
+    STAT_ROW_COLS,
+    Profiles,
+    phh,
+    simulate,
+    table_stats,
+    win_rates,
 )
 
 COLS = STAT_ROW_COLS + ["num_players", "seat_count"]
@@ -134,7 +140,7 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     P = Predictor()
-    hands, rows, done = [], [], [0]
+    hands, rows = [], []
     last = [t0]
 
     def progress(_):
@@ -199,7 +205,7 @@ def main() -> None:
              f"## Per-player spread (players with >= {a.min_hands} hands)", "",
              "Real players differ from each other; the model players are one model whose only individual input is "
              "their own history.", "", "```", spread.to_string(float_format=fmt), "```", "",
-             *([f"## Do players play to their profile?", "",
+             *(["## Do players play to their profile?", "",
                 "Seated profiles grouped by their real VPIP (all their hands in the data). Per group: each stat "
                 "pooled over the group's simulated hands (sim) vs the same profiles' real rates, weighted by their "
                 "simulated hands (real). Profiles with few real hands have noisy real rates (and the model sees them "

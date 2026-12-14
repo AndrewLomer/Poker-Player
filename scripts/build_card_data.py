@@ -53,7 +53,7 @@ def bets_and_raises(df):
 FILTERS = {"shown": preflop_with_cards, "all": preflop_not_fold, "preflop": preflop_all, "sizing": bets_and_raises}
 
 
-def join_size_stats(files: list[str], size_stats: str, hand_id, player) -> "pd.DataFrame":
+def join_size_stats(files: list[str], size_stats: str, hand_id, player) -> pd.DataFrame:  # noqa: F821 (pandas is imported lazily)
     """Hero sizing tendencies (sizing_stats_v1, earlier hands only) for each bet/raise row."""
     import pandas as pd
 
@@ -71,6 +71,7 @@ def join_size_stats(files: list[str], size_stats: str, hand_id, player) -> "pd.D
 def work(files: list[str], cutoff: str, stats_dir: str, mode: str = "shown", size_stats: str = "",
          hand_strength: bool = False) -> dict:
     from build_features import load_features
+
     from poker_player.cards import hand_classes
 
     sizing = ("amount_to_bb", "put_in_bb", "hand_id", "player") if mode == "sizing" else ()
@@ -86,6 +87,7 @@ def work(files: list[str], cutoff: str, stats_dir: str, mode: str = "shown", siz
         X = pd.concat([X, J], axis=1)
     if hand_strength:  # postflop hand strength (poker_player.handstrength); NaN when cards are hidden or preflop
         import pandas as pd
+
         from poker_player.handstrength import HS_COLS, hand_feature_matrix
         H = hand_feature_matrix(extra["hole_cards"].astype(object).tolist(), extra["board"].astype(object).tolist())
         X = pd.concat([X, pd.DataFrame(H, columns=HS_COLS, index=X.index)], axis=1)

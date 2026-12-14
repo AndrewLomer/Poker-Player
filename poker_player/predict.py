@@ -46,12 +46,20 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from poker_player.features import (PLAYER_STATS, SITES, STAKES, build_features)
-from poker_player.models import (ROOT, CardSizer, MainModel, Policy, PostCardSizer, SeqMainModel, SizeModel,
-                                 TrajModel)
+from poker_player.features import PLAYER_STATS, SITES, STAKES, build_features
+from poker_player.models import ROOT, CardSizer, MainModel, Policy, PostCardSizer, SeqMainModel, SizeModel, TrajModel
 from poker_player.replay import replay_hand
-from poker_player.sizing import (ALLIN, BET_EDGES, CONTEXTS, POST_BET, PRE_EDGES, PREFLOP, RAISE_EDGES,
-                                  SIZE_CLASSES, context)
+from poker_player.sizing import (
+    ALLIN,
+    BET_EDGES,
+    CONTEXTS,
+    POST_BET,
+    PRE_EDGES,
+    PREFLOP,
+    RAISE_EDGES,
+    SIZE_CLASSES,
+    context,
+)
 
 CARD = r"[2-9TJQKA][cdhs]"
 SIZE_STATS = ["open_mult", "open_min_rate", "reraise_mult", "bet_frac", "postflop_raise_mult", "allin_rate"]
@@ -152,7 +160,7 @@ def _dec(v) -> Decimal:
     return Decimal(repr(float(v)))
 
 
-def _stacks(s: "GameState") -> list[float]:
+def _stacks(s: GameState) -> list[float]:
     return [UNKNOWN_STACK * s.big_blind if p.stack is None else p.stack for p in s.players]
 
 

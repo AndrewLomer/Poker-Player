@@ -6,13 +6,20 @@ A call of an all-in is shown iff the hand reaches showdown (~always; PokerStars 
 cards, so per class: call rate ~= shown calls / (sum over rows of prior(c) * site shown rate). Uses each
 player's first preflop decision on all splits of cards_v2_preflop (6,000 files) and prints data vs model.
 """
-import json, sys, numpy as np, torch
+import json
+import sys
 from pathlib import Path
+
+import numpy as np
+import torch
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / 'scripts'))
-from train_policy import PolicyNet, load, to_gpu, run, FIRST_ONLY
 from train_cards import Prep
+from train_policy import FIRST_ONLY, PolicyNet, load, run, to_gpu
+
 from poker_player.cards import CLASS_PRIOR, NAME_TO_CLASS
+
 dm=json.load(open('data/processed/cards_v2_preflop/meta.json')); cols=dm['columns']; k=len(cols); cats=dm['categories']
 FIRST_ONLY.update(on=True,col=cols.index('hero_acted_this_street'))
 D=[load(Path('data/processed/cards_v2_preflop'),s,k,dm['rows'][s]) for s in ['train','val','test']]

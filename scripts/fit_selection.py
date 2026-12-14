@@ -33,8 +33,9 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from card_consistency import grid, load_card_model  # noqa: E402
-from poker_player.cards import CLASS_NAMES, CLASS_PRIOR, correct_range, strength_z  # noqa: E402
 from train_cards import predict  # noqa: E402
+
+from poker_player.cards import CLASS_NAMES, CLASS_PRIOR, correct_range, strength_z  # noqa: E402
 
 SPOTS = ["unopened", "facing 1 raise", "facing 2+ raises", "BB option"]
 BETAS = np.round(np.arange(-1.0, 5.01, 0.2), 2)
@@ -247,7 +248,7 @@ def main() -> None:
         Q = torch.where(is_r, P["Qr"], P["Qc"])
         R = torch.where(is_r, Rr, Rc)
         ci = torch.tensor(cls, device=dev)
-        nll = lambda M: float(-torch.log(M.gather(1, ci[:, None]).clamp_min(1e-12)).mean())  # noqa: E731
+        nll = lambda M, ci=ci: float(-torch.log(M.gather(1, ci[:, None]).clamp_min(1e-12)).mean())  # noqa: E731
         zbar = lambda M: float((M * h).sum(1).mean())  # noqa: E731
         a_rows.append({"rows": name, "n": int(m.sum()), "nll_naive": nll(Q), "nll_corrected": nll(R),
                        "mean_strength_actual": float(h[ci].mean()), "mean_strength_naive": zbar(Q),

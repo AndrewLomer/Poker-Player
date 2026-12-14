@@ -25,9 +25,10 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "scripts"))
 from build_traj_data import SYN_RULE  # noqa: E402
+from train_traj import Split, evaluate, traj_loss  # noqa: E402
+
 from poker_player.nets import Prep  # noqa: E402
 from poker_player.trajnet import ShowModel, TrajNet, combo_bits  # noqa: E402
-from train_traj import Split, evaluate, traj_loss  # noqa: E402
 
 COND = ["all-in before river", "river, last aggressor", "river, called"]
 

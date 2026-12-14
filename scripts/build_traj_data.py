@@ -197,13 +197,11 @@ def bitmask(cards: list[str]) -> int:
 
 def work(files: list[str], cutoff: str, stats_dir: str, hide: bool = False, size_stats: str = "") -> dict:
     import pandas as pd
-
     import torch
-
-    from build_features import load_features
-    from poker_player.combos import card_ids, combo_index, hand_ranks
-
     from build_card_data import join_size_stats
+    from build_features import load_features
+
+    from poker_player.combos import card_ids, combo_index, hand_ranks
     from poker_player.sizing import SIZE_FEATURES, size_bucket
 
     X, y, split, extra, cats, n_read = load_features(files, cutoff, stats_dir,

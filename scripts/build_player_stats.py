@@ -33,7 +33,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from poker_player.features import (  # noqa: E402
-    EVENT_COLS, PLAYER_STATS, hand_events, population_rates, prior_stats,
+    EVENT_COLS,
+    PLAYER_STATS,
+    hand_events,
+    population_rates,
+    prior_stats,
 )
 
 DEC_COLS = ["hand_id", "player", "position", "street", "action", "raises_this_street", "to_call_bb",

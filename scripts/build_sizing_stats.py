@@ -22,7 +22,6 @@ import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,6 +29,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from build_player_stats import file_num  # noqa: E402
+
 from poker_player.sizing import SIZE_STATS, prior_size_stats, size_events, size_population  # noqa: E402
 
 DEC_COLS = ["hand_id", "player", "street", "action", "raises_this_street", "amount_to_bb", "put_in_bb",

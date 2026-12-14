@@ -28,7 +28,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "scripts"))
 from build_features import SPLITS, load_features  # noqa: E402
 
-from poker_player.seqnet import ACT, L, POS, parse  # noqa: E402
+from poker_player.seqnet import ACT, POS, L, parse  # noqa: E402
+
 
 def tokenize(files: list[str], cutoff: str) -> dict:
     _, y, split, extra, _, _ = load_features(files, cutoff, "", extra_cols=("history", "position"))

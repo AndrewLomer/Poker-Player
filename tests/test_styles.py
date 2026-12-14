@@ -3,7 +3,6 @@ seats."""
 
 import numpy as np
 import pytest
-
 from test_predict import have_models
 
 

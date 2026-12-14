@@ -1,15 +1,21 @@
 """Step 3 diagnostics (synthetic showdown hiding). Card-conditional action loss -log pi(a_t | true combo, x_t) on shown trajectories, C/B/A2/C2 minus A, by street x
 action (val + test pooled), paired +- 1.96 SE."""
-import json, sys
+import json
+import sys
 from pathlib import Path
-import numpy as np, torch
+
+import numpy as np
+import torch
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "scripts"))
 import lightgbm as lgb
+from synthetic_check import card_cond_loss
+from train_traj import Split
+
 from poker_player.nets import Prep
 from poker_player.trajnet import TrajNet
-from train_traj import Split
-from synthetic_check import card_cond_loss
+
 CACHE = ROOT / "logs" / "syn_diag_cache"
 MODELS = {"A": "models/syn_full", "A2": "models/syn_full_s1", "B": "models/syn_hide_naive", "C": "models/syn_hide_sd",
           "C2": "models/syn_hide_sd_s1"}

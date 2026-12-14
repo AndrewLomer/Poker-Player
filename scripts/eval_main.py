@@ -23,8 +23,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from poker_player.features import ACTION_CLASSES  # noqa: E402
 from train_main import open_split, table_baseline  # noqa: E402
+
+from poker_player.features import ACTION_CLASSES  # noqa: E402
 
 DEPTH_BINS = [0, 20, 40, 80, 120, 175, 250, np.inf]
 DEPTH_LABELS = ["<20", "20-40", "40-80", "80-120", "120-175", "175-250", "250+"]

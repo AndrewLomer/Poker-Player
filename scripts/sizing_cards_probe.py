@@ -27,9 +27,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from train_sizing import neighbors_ok  # noqa: E402
+
 from poker_player.cards import CLASS_NAMES  # noqa: E402
 from poker_player.sizing import CARD_COLS, PREFLOP, SIZE_CLASSES, card_features, context, renormalize  # noqa: E402
-from train_sizing import neighbors_ok  # noqa: E402
+
 
 def load_shown_preflop(root: Path, split: str, cols: list[str], n: int, limit: int | None, chunk=2_000_000):
     k = len(cols)
@@ -91,7 +93,7 @@ def main() -> None:
     models, preds = {}, {}
     ctx = context(np.ones(len(te[2]), bool), te[0][:, cols.index("facing_bet")] > 0)
     for name, with_cards in [("public", False), ("cards", True)]:
-        def mat(d):
+        def mat(d, with_cards=with_cards):
             return np.hstack([d[0], card_features(d[1])]) if with_cards else d[0]
         fn = cols + (CARD_COLS if with_cards else [])
         cf = cat_names + (["hand_class"] if with_cards else [])

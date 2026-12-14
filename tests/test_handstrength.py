@@ -1,6 +1,6 @@
 import math
 
-from poker_player.handstrength import HS_COLS, evaluate, hand_feature_matrix, hand_features, _parse
+from poker_player.handstrength import HS_COLS, _parse, evaluate, hand_feature_matrix, hand_features
 
 
 def f(hole, board):
