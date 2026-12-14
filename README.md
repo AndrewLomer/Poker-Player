@@ -37,6 +37,7 @@ python -m poker_player.cli session --players 6 --seat 4    # same, stacks carry 
 #   Hands are saved to sessions/<date-time>-<mode>.phhs (--save FILE, --no-save); on quit: your stats and closest style.
 python -m poker_player.cli play --load sessions/X.phhs --hand 3   # step through a saved hand: next, goto K, end
 python -m poker_player.cli stats    # all saved sessions: results, your stats, by position, spots you were often rare
+python -m poker_player.cli practice --web    # play in the browser: http://127.0.0.1:8765 (session --web too)
 ```
 
 Styles (from clusters of real players): tight-aggressive, tight-passive, loose-aggressive, loose-passive, maniac;
@@ -83,7 +84,7 @@ The rest of this README is the project's working notes (decisions, experiments, 
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 141 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 142 tests should pass (API tests skip without models/).
 - Lint: `ruff check .` (settings in ruff.toml; also in pre-commit and the GitHub run). No `ruff format`.
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
@@ -846,4 +847,17 @@ The rest of this README is the project's working notes (decisions, experiments, 
   under 1,000 hands), your VPIP / PFR / 3-bet / limp / c-bet / fold to 3-bet / AF over all hands, closest real
   style, results by position, and the street x facing-a-bet x action groups where you most often took an action
   typical players take < 10% of the time. Sessions saved before this have no review file (stats still work).
+- Browser view for practice / session (2026-12-14, user request; poker_player/web.py, poker_player/practice_web.html,
+  tests/test_web.py; `--web [--port 8765] [--delay 0.6] [--no-browser]`). Standard library only: a local server
+  bound to 127.0.0.1 runs the unchanged Practice engine in a thread; a Bridge passes the page's clicks to the engine's
+  input() and keeps its output as the log; the engine holds a lock except while it waits for you or pauses between
+  opponents' actions, so /state (Practice.snapshot: seats in physical order with position, stack, bet, folded, button,
+  your cards and only cards shown at showdown; board; pot; your pending decision with legal range and the hint)
+  never reads a hand mid-update. Page: felt table with seats around it (you at the bottom), 4-colour cards, bets,
+  dealer button, pot and board; Fold / Check-Call / Bet-Raise (slider, amount box, preflop 2.5x / 3x / 4x or
+  postflop pot fractions, rounded to half / whole big blinds, all-in), hint panel (the model's probabilities and
+  common sizes for your hand), keys F / C / B / A / H (Enter only for the next hand or in the amount box, so a stray
+  key never bets), log with the review, Session stats, Quit with a summary. Hands are saved as in the terminal
+  mode. Checked with headless Chrome screenshots (in a hand and after a showdown) and over HTTP in the test.
+  Your own lines now read "You (BTN) raise to 9" (verbs agree).
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

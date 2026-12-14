@@ -117,6 +117,15 @@ class Practice:
         pos = _labels(self.n)[i]
         return f"You ({pos})" if name == self.hero else f"Seat {self.seat_of[name]} ({pos})"
 
+    def says(self, i: int, verb_phrase: str) -> str:
+        """'Seat 3 (BTN) raises to 9' / 'You (BTN) raise to 9': the verb agrees with you."""
+        if self.t.order[i] == self.hero:
+            first, _, rest = verb_phrase.partition(" ")
+            first = {"folds": "fold", "checks": "check", "calls": "call", "bets": "bet", "raises": "raise",
+                     "shows": "show", "mucks": "muck"}.get(first, first)
+            verb_phrase = f"{first} {rest}".rstrip()
+        return f"{self.who(i)} {verb_phrase}"
+
     def describe(self, i: int, act: str, bets, stacks) -> str:
         """`act` (a PHH action of player i) in words, with the table as it was before the action."""
         owe = min(max(bets) - bets[i], stacks[i])
@@ -142,6 +151,30 @@ class Practice:
             self.out(f"  {who} {_labels(self.n)[i]:6} stack {_fmt(float(st.stacks[i])):>8}{bet}"
                      + (f"  {_cards(t.holes[i])}" if name == self.hero else "") + (f"  ({', '.join(tags)})" if tags else ""))
         self.out(f"  pot {_fmt(float(st.total_pot_amount))}" + (f"  board {self.board()}" if st.board_cards else ""))
+
+    def snapshot(self) -> dict:
+        """The table as data (for the browser view): seats in physical order, board, pot, your pending decision.
+        Hidden cards stay hidden: only yours and those shown at showdown are included."""
+        t, st = self.t, self.t.st
+        out = {"players": self.n, "seat": self.seat, "hand": self.hands + (1 if st is not None and st.status else 0),
+               "hands_done": self.hands, "net": self.net, "bb": self.bb, "sb": t.sb, "stakes": t.stakes,
+               "site": t.site, "mode": "session" if self.carry else "practice", "seats": [], "board": [], "pot": 0.0,
+               "in_hand": bool(st is not None and st.status), "pending": getattr(self, "pending", None)}
+        if st is None:
+            return out
+        shown = {int(p[0][1:]) - 1: p[2] for p in (a.split() for a in t.actions) if len(p) == 3 and p[1] == "sm"}
+        labels = _labels(self.n)
+        for k, name in enumerate(t.names):
+            i = t.order.index(name)
+            mine = name == self.hero
+            out["seats"].append({
+                "seat": k + 1, "you": mine, "position": labels[i], "stack": float(st.stacks[i]),
+                "bet": float(st.bets[i]), "folded": not st.statuses[i], "to_act": st.actor_index == i,
+                "button": i == self.n - 1, "net": self.nets.get(name, 0.0),
+                "cards": t.holes[i] if mine or i in shown else None})
+        out["board"] = [repr(c[0]) if isinstance(c, list) else repr(c) for c in st.board_cards]
+        out["pot"] = float(st.total_pot_amount)
+        return out
 
     def counts(self, name: str) -> dict:
         """This session's event counts of a player (seeded style history excluded)."""
@@ -218,6 +251,11 @@ class Practice:
         prompt = (f"[{ref.street}{board} | pot {_fmt(float(st.total_pot_amount))} | you {_labels(self.n)[i]} "
                   f"{_cards(self.t.holes[i])}, stack {_fmt(float(st.stacks[i]))}, "
                   + (f"{_fmt(float(owe))} to call" if owe else "check") + "] > ")
+        self.pending = {"to_call": float(owe), "can_raise": bool(can_raise), "min": lo, "max": hi,
+                        "bet": float(st.bets[i]), "max_bet": float(max(st.bets)), "street": ref.street,
+                        "hint": {"probs": ref.action_probs, "chosen": ref.action, "amount": ref.amount,
+                                 "sizes": [{"bucket": z["bucket"], "p": z["prob"], "to": z.get("raise_to")}
+                                           for z in ref.sizes]}}
         while True:
             try:
                 line = self.inp(prompt).strip().lower()
@@ -287,6 +325,7 @@ class Practice:
             if t.order[i] == self.hero:
                 ref = P.predict(state, mode="argmax", n_reasons=0)
                 d = self.ask(ref)
+                self.pending = None
                 if d is None:
                     self.out("  (hand abandoned)")
                     return False
@@ -296,7 +335,7 @@ class Practice:
             rec = t.apply(d)
             new = t.actions[seen:]
             seen = len(t.actions)
-            self.out(f"  {self.who(i)} {self.describe(i, new[0], bets, stacks)}")
+            self.out(f"  {self.says(i, self.describe(i, new[0], bets, stacks))}")
             for a in new[1:]:
                 p = a.split()
                 if p[0] == "d":                                 # several at once on an all-in run-out
@@ -310,9 +349,9 @@ class Practice:
                         from pokerkit import StandardHighHand
                         made = StandardHighHand.from_game(p[2], self.board().replace(" ", "")).entry.label \
                             if len(self.board().split()) == 5 else ""
-                        self.out(f"  {self.who(j)} shows {_cards(p[2])}" + (f"  ({made.lower()})" if made else ""))
+                        self.out(f"  {self.says(j, 'shows ' + _cards(p[2]))}" + (f"  ({made.lower()})" if made else ""))
                     else:
-                        self.out(f"  {self.who(j)} mucks")
+                        self.out(f"  {self.says(j, 'mucks')}")
             if rec is not None:
                 break
         self.finish(rec, mine)

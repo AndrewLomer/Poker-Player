@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Poker Player · practice</title>
+<style>
+  :root {
+    --bg: #10151c; --panel: #18202a; --line: #2a3542; --text: #e6edf3; --muted: #8b98a5;
+    --felt: #1f6b45; --felt-edge: #154d32; --accent: #4fa3ff; --good: #3fb950; --bad: #f0605a; --warn: #e3b341;
+    --spade: #1b1f24; --heart: #d43c3c; --diamond: #2f6fd8; --club: #2a8a3e;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #app { display: grid; grid-template-columns: 1fr 340px; grid-template-rows: auto 1fr auto; height: 100vh; }
+  header { grid-column: 1 / 3; display: flex; gap: 18px; align-items: center; padding: 10px 16px;
+    border-bottom: 1px solid var(--line); background: var(--panel); }
+  header .title { font-weight: 600; }
+  header .meta { color: var(--muted); }
+  header .net { margin-left: auto; font-variant-numeric: tabular-nums; }
+  .pos { color: var(--good); } .neg { color: var(--bad); }
+  #tablewrap { position: relative; display: flex; align-items: center; justify-content: center; padding: 20px; min-height: 0; }
+  #table { position: relative; width: min(100%, 900px); aspect-ratio: 16 / 9; }
+  #felt { position: absolute; inset: 9% 7%; border-radius: 50% / 50%; background: radial-gradient(ellipse at center, #26805a 0%, var(--felt) 60%, var(--felt-edge) 100%);
+    border: 10px solid #3a2a1c; box-shadow: inset 0 0 30px rgba(0,0,0,.5), 0 8px 30px rgba(0,0,0,.5); }
+  #center { position: absolute; left: 50%; top: 47%; transform: translate(-50%, -50%); text-align: center; }
+  #board { display: flex; gap: 6px; justify-content: center; min-height: 66px; }
+  #pot { margin-top: 8px; font-weight: 600; color: #f4f1e0; font-variant-numeric: tabular-nums; }
+  .seat { position: absolute; transform: translate(-50%, -50%); width: 132px; text-align: center; }
+  .seat .box { background: rgba(16,21,28,.92); border: 2px solid var(--line); border-radius: 10px; padding: 5px 6px; }
+  .seat.toact .box { border-color: var(--warn); box-shadow: 0 0 12px rgba(227,179,65,.6); }
+  .seat.you .box { border-color: var(--accent); }
+  .seat.you.toact .box { border-color: var(--warn); }
+  .seat.folded { opacity: .45; }
+  .seat .name { font-weight: 600; font-size: 13px; }
+  .seat .posn { color: var(--muted); font-size: 12px; margin-left: 4px; }
+  .seat .stack { font-variant-numeric: tabular-nums; }
+  .seat .cards { display: flex; gap: 4px; justify-content: center; margin-bottom: 4px; min-height: 52px; }
+  .dealer { position: absolute; width: 22px; height: 22px; border-radius: 50%; background: #f4f1e0; color: #222;
+    font-weight: 700; font-size: 12px; display: flex; align-items: center; justify-content: center; transform: translate(-50%, -50%);
+    box-shadow: 0 1px 3px rgba(0,0,0,.5); }
+  .chip { position: absolute; transform: translate(-50%, -50%); background: rgba(0,0,0,.55); color: #f4f1e0;
+    padding: 2px 8px; border-radius: 10px; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .card { width: 44px; height: 62px; border-radius: 6px; background: #fbfbf8; color: var(--spade); display: flex; flex-direction: column;
+    align-items: center; justify-content: center; font-weight: 700; box-shadow: 0 2px 4px rgba(0,0,0,.4); user-select: none; }
+  .card .r { font-size: 20px; line-height: 1; } .card .s { font-size: 18px; line-height: 1.1; }
+  .card.sm { width: 36px; height: 50px; } .card.sm .r { font-size: 16px; } .card.sm .s { font-size: 14px; }
+  .card.h { color: var(--heart); } .card.d { color: var(--diamond); } .card.c { color: var(--club); }
+  .card.back { background: repeating-linear-gradient(45deg, #2b4f8c, #2b4f8c 4px, #23427a 4px, #23427a 8px); border: 2px solid #f4f1e0; }
+  aside { grid-row: 2 / 4; grid-column: 2; border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
+  aside h3 { margin: 0; padding: 10px 12px; font-size: 13px; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); }
+  #log { flex: 1; overflow-y: auto; padding: 8px 12px; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; }
+  #log .hand { color: var(--text); font-weight: 700; margin-top: 8px; }
+  #log .you { color: var(--accent); } #log .rare { color: var(--warn); } #log .res { color: #c9d1d9; font-weight: 600; }
+  #log .err { color: var(--bad); } #log .dim { color: var(--muted); }
+  #controls { grid-column: 1; padding: 12px 16px; border-top: 1px solid var(--line); background: var(--panel); display: flex;
+    flex-wrap: wrap; gap: 10px; align-items: center; min-height: 64px; }
+  button { background: #263241; color: var(--text); border: 1px solid #3a4858; border-radius: 8px; padding: 9px 16px;
+    font: inherit; font-weight: 600; cursor: pointer; }
+  button:hover:not(:disabled) { background: #2f3d4f; }
+  button:disabled { opacity: .4; cursor: default; }
+  button.fold { background: #4a2326; border-color: #6d2f33; }
+  button.call { background: #1f3d2a; border-color: #2d5c3d; }
+  button.raise { background: #1d3557; border-color: #2c4f80; }
+  button.small { padding: 6px 10px; font-weight: 500; font-size: 13px; }
+  .raisebox { display: flex; gap: 6px; align-items: center; }
+  input[type=range] { width: 180px; accent-color: var(--accent); }
+  input[type=number] { width: 86px; background: #0f141a; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px; font: inherit; }
+  .spacer { flex: 1; }
+  .status { color: var(--muted); }
+  #hint { position: absolute; right: 16px; bottom: 12px; width: 260px; background: rgba(16,21,28,.96); border: 1px solid var(--line);
+    border-radius: 10px; padding: 10px 12px; display: none; font-size: 13px; }
+  #hint .row { display: grid; grid-template-columns: 70px 1fr 44px; gap: 8px; align-items: center; margin: 3px 0; }
+  #hint .bar { height: 8px; background: var(--accent); border-radius: 4px; }
+  #hint .note { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  #over { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.55); }
+  #over .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 22px; max-width: 760px;
+    font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; }
+  kbd { background: #263241; border: 1px solid #3a4858; border-radius: 4px; padding: 0 5px; font-size: 11px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <span class="title">Poker Player · practice</span>
+    <span class="meta" id="meta"></span>
+    <span class="meta" id="handno"></span>
+    <span class="net" id="net"></span>
+  </header>
+  <div id="tablewrap">
+    <div id="table">
+      <div id="felt"></div>
+      <div id="center"><div id="board"></div><div id="pot"></div></div>
+    </div>
+    <div id="hint"></div>
+    <div id="over"><div class="panel" id="overtext"></div></div>
+  </div>
+  <div id="controls"></div>
+  <aside><h3>Hand log &amp; review</h3><div id="log"></div></aside>
+</div>
+<script>
+"use strict";
+const SUIT = { s: "♠", h: "♥", d: "♦", c: "♣" };
+let since = 0, phase = "busy", T = null, hintOn = false, raiseVal = null, lastKey = "";
+
+const $ = (id) => document.getElementById(id);
+const fmt = (v) => (Math.round(v * 100) / 100).toString();
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+
+function cardEl(c, small) {
+  if (!c) { return el("div", "card back" + (small ? " sm" : "")); }
+  const e = el("div", "card " + c[1] + (small ? " sm" : ""));
+  e.append(el("div", "r", c[0] === "T" ? "10" : c[0]), el("div", "s", SUIT[c[1]] || c[1]));
+  return e;
+}
+const pairs = (s) => s ? [s.slice(0, 2), s.slice(2, 4)] : [];
+
+function renderTable() {
+  const t = T, table = $("table");
+  table.querySelectorAll(".seat, .chip, .dealer").forEach((n) => n.remove());
+  if (!t) return;
+  $("meta").textContent = `${t.site} ${t.stakes} · blinds ${fmt(t.sb)}/${fmt(t.bb)} · ${t.mode === "session" ? "session (stacks carry over)" : "practice (stacks reset)"}`;
+  $("handno").textContent = t.hand ? `hand ${t.hand}` : "";
+  const net = $("net");
+  net.textContent = `you ${t.net >= 0 ? "+" : ""}${fmt(t.net)} (${t.net >= 0 ? "+" : ""}${fmt(t.net / t.bb)} bb) over ${t.hands_done} hands`;
+  net.className = "net " + (t.net > 0 ? "pos" : t.net < 0 ? "neg" : "");
+  const n = t.seats.length, me = t.seats.findIndex((s) => s.you);
+  t.seats.forEach((s, j) => {
+    const a = (90 + (j - me) * 360 / n) * Math.PI / 180, cx = Math.cos(a), cy = Math.sin(a);
+    const d = el("div", "seat" + (s.you ? " you" : "") + (s.folded && t.in_hand ? " folded" : "") + (s.to_act ? " toact" : ""));
+    d.style.left = (50 + 44 * cx) + "%"; d.style.top = (50 + 41 * cy) + "%";
+    const cards = el("div", "cards");
+    if (s.cards) pairs(s.cards).forEach((c) => cards.append(cardEl(c, !s.you)));
+    else if (t.in_hand && !s.folded) { cards.append(cardEl(null, true), cardEl(null, true)); }
+    const box = el("div", "box");
+    const nm = el("div"); nm.append(el("span", "name", s.you ? "You" : `Seat ${s.seat}`), el("span", "posn", s.position));
+    box.append(nm, el("div", "stack", fmt(s.stack)));
+    d.append(cards, box);
+    table.append(d);
+    if (s.bet > 0) {
+      const chip = el("div", "chip", fmt(s.bet));
+      chip.style.left = (50 + 27 * cx) + "%"; chip.style.top = (50 + 24 * cy) + "%";
+      table.append(chip);
+    }
+    if (s.button) {
+      const b = el("div", "dealer", "D");
+      b.style.left = (50 + 31 * cx - 9 * cy) + "%"; b.style.top = (50 + 27 * cy + 9 * cx) + "%";
+      table.append(b);
+    }
+  });
+  const board = $("board"); board.innerHTML = "";
+  t.board.forEach((c) => board.append(cardEl(c, false)));
+  $("pot").textContent = t.pot > 0 ? `pot ${fmt(t.pot)}` : "";
+}
+
+function send(cmd) {
+  fetch("/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cmd }) })
+    .then(() => { hintOn = false; raiseVal = null; phase = "busy"; renderControls(); setTimeout(poll, 60); });
+}
+
+function roundBet(v, bb) {
+  // like real bets: half big blinds under 10 bb, whole big blinds above
+  const step = v < 10 * bb ? bb / 2 : bb;
+  return Math.round(Math.round(v / step) * step * 100) / 100;
+}
+function quickAmounts(p, pot) {
+  // preflop: multiples of the bet faced (an open is 2.5-4x the big blind); postflop: pot fractions (raise to =
+  // the bet faced + the fraction of the pot after calling). Clamped to the legal range.
+  const bb = T.bb, base = p.max_bet;
+  const opts = p.street === "preflop"
+    ? [["2.5x", 2.5 * base], ["3x", 3 * base], ["4x", 4 * base]]
+    : [["½ pot", base + 0.5 * (pot + p.to_call)], ["⅔ pot", base + 2 / 3 * (pot + p.to_call)], ["pot", base + pot + p.to_call]];
+  return opts.map(([lab, v]) => [lab, Math.min(Math.max(roundBet(v, bb), p.min), p.max)]);
+}
+
+function renderControls() {
+  const box = $("controls"); box.innerHTML = "";
+  const hint = $("hint");
+  if (phase === "action" && T && T.pending) {
+    const p = T.pending, owe = p.to_call;
+    const f = el("button", "fold", "Fold"); f.disabled = owe <= 0; f.title = "F"; f.onclick = () => send("f");
+    const c = el("button", "call", owe > 0 ? `Call ${fmt(owe)}` : "Check"); c.title = "C"; c.onclick = () => send("c");
+    box.append(f, c);
+    if (p.can_raise) {
+      const label = p.max_bet > 0 ? "Raise to" : "Bet";
+      if (raiseVal === null) raiseVal = quickAmounts(p, T.pot)[1][1];
+      const rb = el("div", "raisebox");
+      const range = el("input"); range.type = "range"; range.min = p.min; range.max = p.max; range.step = 0.01; range.value = raiseVal;
+      const num = el("input"); num.type = "number"; num.id = "amt"; num.min = p.min; num.max = p.max; num.step = "any"; num.value = raiseVal;
+      const r = el("button", "raise", `${label} ${fmt(raiseVal)}`); r.title = "B (or Enter in the amount box)";
+      const sync = (v) => { raiseVal = Math.round(Math.min(Math.max(+v || p.min, p.min), p.max) * 100) / 100;
+        range.value = raiseVal; num.value = raiseVal; r.textContent = `${label} ${fmt(raiseVal)}`; };
+      range.oninput = () => sync(range.value);
+      num.onchange = () => sync(num.value);
+      num.onkeydown = (e) => { if (e.key === "Enter") { sync(num.value); send(`b ${raiseVal}`); } };
+      r.onclick = () => send(`b ${raiseVal}`);
+      const quick = el("div", "raisebox");
+      quickAmounts(p, T.pot).forEach(([lab, v]) => { const q = el("button", "small", lab); q.onclick = () => sync(v); quick.append(q); });
+      const all = el("button", "small", `All-in ${fmt(p.max)}`); all.title = "A"; all.onclick = () => send("allin");
+      quick.append(all);
+      rb.append(range, num, r);
+      box.append(rb, quick);
+    }
+    box.append(el("div", "spacer"));
+    const h = el("button", "small", hintOn ? "Hide hint" : "Hint"); h.title = "H"; h.onclick = () => { hintOn = !hintOn; renderControls(); };
+    box.append(h);
+    renderHint(p);
+  } else if (phase === "between") {
+    const nx = el("button", "call", "Next hand"); nx.title = "Enter or N"; nx.onclick = () => send("");
+    const ss = el("button", "small", "Session stats"); ss.onclick = () => send("session");
+    box.append(nx, ss, el("div", "spacer"));
+    hint.style.display = "none";
+  } else if (phase === "over") {
+    box.append(el("span", "status", "Session over. Close this tab; stop the server with Ctrl-C in the terminal."));
+    hint.style.display = "none";
+  } else {
+    box.append(el("span", "status", "…"));
+    hint.style.display = "none";
+  }
+  if (phase !== "over") {
+    const q = el("button", "small", "Quit"); q.onclick = () => { if (confirm("End the session? (a hand in progress is not counted)")) send("quit"); };
+    box.append(q);
+  }
+  if (phase === "action") box.append(el("span", "status", "keys: F fold · C check/call · B bet/raise · A all-in · H hint"));
+}
+
+function renderHint(p) {
+  const hint = $("hint");
+  if (!hintOn || !p.hint) { hint.style.display = "none"; return; }
+  hint.innerHTML = ""; hint.style.display = "block";
+  hint.append(el("div", "", "What typical players do with your hand here:"));
+  Object.entries(p.hint.probs).forEach(([k, v]) => {
+    const row = el("div", "row"); const bar = el("div", "bar"); bar.style.width = Math.max(2, v * 100) + "%";
+    const wrap = el("div"); wrap.append(bar);
+    row.append(el("span", "", k), wrap, el("span", "", Math.round(v * 100) + "%")); hint.append(row);
+  });
+  const sz = (p.hint.sizes || []).filter((z) => z.p >= 0.05).sort((a, b) => b.p - a.p).slice(0, 3);
+  if (sz.length && p.can_raise) hint.append(el("div", "note", "if raising: " + sz.map((z) => `${z.bucket} → ${z.to === null ? "?" : fmt(z.to)} (${Math.round(z.p * 100)}%)`).join(", ")));
+  hint.append(el("div", "note", "The 2009 player pool, not a solver: common is not the same as best."));
+}
+
+function addLog(lines) {
+  const log = $("log"); const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
+  lines.forEach((l) => {
+    let cls = "";
+    if (/^Hand \d+/.test(l)) cls = "hand";
+    else if (/<- rare/.test(l)) cls = "rare";
+    else if (/^\s+result:/.test(l)) cls = "res";
+    else if (/^\s+You \(/.test(l)) cls = "you";
+    else if (/^\s+(legal|give the amount|nothing to call|raising is not|unknown command)/.test(l)) cls = "err";
+    else if (/^Enter =|^\[/.test(l)) return;
+    else if (/review|^\s{4}/.test(l)) cls = "dim";
+    if (l === "") return;
+    log.append(el("div", cls, l));
+  });
+  if (atEnd) log.scrollTop = log.scrollHeight;
+  const i = lines.lastIndexOf("Session over:");
+  if (i >= 0) { $("overtext").textContent = lines.slice(i).join("\n"); $("over").style.display = "flex"; }
+}
+
+function poll() {
+  fetch("/state?since=" + since).then((r) => r.ok ? r.json() : null).then((s) => {
+    if (s) {
+      since = s.next; addLog(s.log);
+      const key = JSON.stringify([s.phase, s.table.pending, s.table.seats, s.table.board, s.table.pot]);
+      if (key !== lastKey) { phase = s.phase; T = s.table; lastKey = key; renderTable(); renderControls(); }
+    }
+    setTimeout(poll, phase === "busy" ? 200 : 500);
+  }).catch(() => setTimeout(poll, 1500));
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT") return;
+  const k = e.key.toLowerCase();
+  if (phase === "between" && (k === "enter" || k === "n")) send("");
+  if (phase !== "action" || !T || !T.pending) return;
+  const p = T.pending;
+  if (k === "f" && p.to_call > 0) send("f");
+  else if (k === "c" || k === "x") send("c");
+  else if ((k === "b" || k === "r") && p.can_raise) send(`b ${raiseVal}`);
+  else if (k === "a" && p.can_raise) send("allin");
+  else if (k === "h") { hintOn = !hintOn; renderControls(); }
+});
+poll();
+</script>
+</body>
+</html>

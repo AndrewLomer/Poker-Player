@@ -19,6 +19,7 @@ Practice (you play one seat, the model plays the rest with their own hidden card
     python -m poker_player.cli practice --players 6 --seat 4      # stacks reset every hand
     python -m poker_player.cli session --players 6 --seat 4       # stacks carry over, busted players rebuy
     python -m poker_player.cli stats                               # long-run results and leaks over sessions/
+    python -m poker_player.cli practice --web                      # the same in a browser (local page)
 
 Reminder: players are in PHH order (small blind first, button last); heads-up p1 is the BIG blind. Amounts are
 chips; "cbr X" means bet/raise TO X on this street. For study and analysis, not live play.
@@ -471,6 +472,10 @@ def main(argv=None) -> int:
     prac.add_argument("--save", help="hand history file (.phhs, every hand with all hole cards); default "
                       "sessions/<date-time>-<mode>.phhs")
     prac.add_argument("--no-save", action="store_true", help="do not save the hands")
+    prac.add_argument("--web", action="store_true", help="play in the browser (local page at http://127.0.0.1:PORT)")
+    prac.add_argument("--port", type=int, default=8765, help="with --web (0 = any free port)")
+    prac.add_argument("--delay", type=float, default=0.6, help="with --web: seconds between opponents' actions")
+    prac.add_argument("--no-browser", action="store_true", help="with --web: print the URL, do not open a browser")
     sub.add_parser("practice", parents=[prac], help="play one seat against the model; stacks reset every hand")
     sub.add_parser("session", parents=[prac], help="like practice, but stacks carry over and busted players rebuy")
     st = sub.add_parser("stats", help="your long-run results, stats and leaks over saved practice / session files")
@@ -514,6 +519,12 @@ def main(argv=None) -> int:
                 import datetime
                 stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
                 save = a.save or f"sessions/{stamp}-{a.cmd}.phhs"
+            if a.web:
+                from poker_player.web import Bridge, serve
+                bridge = Bridge(a.delay)
+                pr = Practice(P, a.players, a.seat, a.site, a.stakes, a.stack, styles, carry=a.cmd == "session",
+                              seed=a.seed, save=save, inp=bridge.inp, out=bridge.out)
+                return serve(pr, bridge, a.port, open_browser=not a.no_browser)
             return Practice(P, a.players, a.seat, a.site, a.stakes, a.stack, styles, carry=a.cmd == "session",
                             seed=a.seed, save=save).run()
         except ValueError as e:

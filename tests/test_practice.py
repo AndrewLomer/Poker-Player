@@ -24,11 +24,11 @@ def test_allin_runout_shows_board_street_by_street(P):
     pr, out = run(P, ["allin"], n=3, seat=2, styles=[None, None, "maniac"], seed=4)
     assert pr.play_hand()
     txt = "\n".join(out)
-    assert "You (BTN) raises to 100 (all-in)" in txt and "calls 99 (all-in)" in txt
+    assert "You (BTN) raise to 100 (all-in)" in txt and "calls 99 (all-in)" in txt
     boards = [line.split(": ")[1].split()[:5] for line in out if re.match(r"  (Flop|Turn|River):", line)]
     assert [len(b) for b in boards] == [3, 4, 5] and boards[1][:3] == boards[0] and boards[2][:4] == boards[1]
     assert "(pot" not in "\n".join(line for line in out if "River:" in line)      # hand over: pot already paid
-    assert re.search(r"You \(BTN\) shows 6c 3s  \(one pair\)", txt) and "result: " in txt
+    assert re.search(r"You \(BTN\) show 6c 3s  \(one pair\)", txt) and "result: " in txt
     assert "preflop  you raise" in txt and "<- rare" in txt                         # 63o shove: rare
     assert abs(sum(pr.t.bank.values()) - 300) < 1e-6 and pr.hands == 1 and pr.net == -100
 
