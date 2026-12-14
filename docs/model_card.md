@@ -1,6 +1,6 @@
 # Model card: Poker Player v0.1
 
-Draft for v0.1 (2026-12-09). Sheet task 9.1. Models: GitHub release `models-v7`, fetched with
+v0.1 (drafted 2026-12-09, approved 2026-12-14). Sheet task 9.1. Models: GitHub release `models-v7`, fetched with
 `python scripts/download_models.py`.
 
 ## What it is

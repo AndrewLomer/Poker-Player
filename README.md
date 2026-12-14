@@ -710,6 +710,8 @@ The rest of this README is the project's working notes (decisions, experiments, 
   +11%), PS 25NL 93% (limp +10%), PS 400NL / FTP / ONG / PTY / ABS 100%, iPoker 86%. Min-open now within 7% everywhere.
 - Metrics approved by the user (task 1.5, 2026-12-12): docs/metrics.md kept as written; the size-bucket share miss
   (1.1 pt vs <= 1 pt, test only) is accepted.
+- Docs approved by the user (2026-12-14): docs/spec.md (tasks 1.1, 1.3, 1.4), docs/data.md incl. licensing (2.2),
+  docs/model_card.md (9.1).
 - Blind human review tool (task 7.4, 2026-12-12; poker_player/review.py, scripts/review_hands.py, tests/test_review.py).
   make: test-split decisions rebuilt as GameStates like eval_api.py (stats from earlier hands), model samples one
   action, spots where model and real read the same are dropped and counted (~40-60% per street), streets balanced;

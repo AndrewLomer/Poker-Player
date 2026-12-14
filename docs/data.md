@@ -1,6 +1,6 @@
 # Data
 
-Draft for v0.1 (2026-12-09). Sheet tasks 2.2, 2.5, 2.6, 3.3 and 3.4.
+v0.1 (drafted 2026-12-09, approved 2026-12-14). Sheet tasks 2.2, 2.5, 2.6, 3.3 and 3.4.
 
 ## Source and licence
 

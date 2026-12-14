@@ -1,6 +1,6 @@
 # Project spec
 
-Draft for v0.1 (2026-12-09). Sheet tasks 1.1, 1.3 and 1.4.
+v0.1 (drafted 2026-12-09, approved 2026-12-14). Sheet tasks 1.1, 1.3 and 1.4.
 
 ## Goal
 
