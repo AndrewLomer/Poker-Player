@@ -26,8 +26,9 @@ python -m poker_player.cli play     # interactive ('why' = what-ifs for the curr
 From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
 Simulate model players at a table: `python scripts/simulate.py --site PS --stakes 100NLH --hands 30000 --out reports/sim/x`
 (needs the data for real-player profiles; see docs/data.md).
-Blind review, can you tell the model from real players: `python scripts/review_hands.py make` then `review`, then
-`score` (needs the data; spots go to reviews/, which is gitignored).
+Blind review, can you tell the model from real players: `python scripts/review_hands.py make`, then
+`python scripts/review_hands.py review`, then `python scripts/review_hands.py score` (each takes `--out reviews/r1`;
+needs the data; spots go to reviews/, which is gitignored).
 
 ## Rebuilding the data and models
 
@@ -62,7 +63,7 @@ The rest of this README is the project's working notes (decisions, experiments, 
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 122 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 127 tests should pass (API tests skip without models/).
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -717,7 +718,13 @@ The rest of this README is the project's working notes (decisions, experiments, 
   options are rounded the same way (preflop 0.5 bb under 10 bb, else 1 bb, 5 bb above 50 bb); the API now rounds
   its own sampled amounts too (next note). (3) Preflop check: an apparent fold
   deficit in a 147-spot set was noise; on 1,657 preflop test spots P(fold) 65.7% vs real 66.4%, raise 15.6 vs 15.4%.
-  Set reviews/r1 (80 spots, seed 0) is ready for the user to answer.
+  Result r1 (2026-12-14, one reviewer, 80 spots, cards hidden; aggregate in reports/review/r1.md): picked the real
+  player in 34 of 80 = 42.5% (95% CI 32-53%), so the reviewer could not tell the model from real players. No street
+  or site differs from 50% beyond noise. One slice does: when the model bet, the reviewer picked the real player 6 of
+  25 (24%, CI 11-43%); in 16 of those the real player checked and the reviewer took the model's bet 13 times. Across
+  all 69 pairs with different aggression the reviewer took the more aggressive option 37 times (54%), so this reads
+  as the reviewer expecting a bet there, not a model tell. Limits: one reviewer, 80 spots, ~half the spots dropped
+  because the two options read the same (those count as indistinguishable but are not in the score).
 - Round bet amounts (2026-12-12; scripts/build_size_rounding.py -> poker_player/size_rounding.json, shipped with the
   code, no model release). Real non-all-in bets / raises (739,740 training rows, 20 files per folder): ~70-80% a
   whole number of bb, ~15% a half, the rest finer; PS 86-95% whole, PTY postflop 45-65%, ONG postflop 30% halves;

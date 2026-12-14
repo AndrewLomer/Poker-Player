@@ -93,8 +93,10 @@ Details are in [metrics.md](metrics.md).
   stacks, the bet faced, stakes. On real test spots the decision depends most on the player's cards, the bet faced
   and the player's own stats, and very little on opponents' stats or the stakes (reports/eval/explain).
 - **Design choice.** Folding when checking is free gets probability 0. Real players did it 4 times in 8,570 such spots.
-- **Not tested.** The human blind test tool is built (scripts/review_hands.py, task 7.4) but no results yet.
-  Per-player imitation is not scored.
+- **Blind human test.** One reviewer, 80 test spots, cards hidden: picked the real player 42.5% of the time (95% CI
+  32-53%), i.e. could not tell the model from real players (reports/review/r1.md). One reviewer and 80 spots is a
+  small test; spots where both options read the same were dropped first.
+- **Not tested.** Per-player imitation is not scored.
 
 ## Ethics and privacy
 
