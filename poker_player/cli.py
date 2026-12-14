@@ -26,6 +26,7 @@ from collections import Counter
 from poker_player.explain import explain, format_explain
 from poker_player.features import SITES, STAKES
 from poker_player.predict import GameState, Predictor
+from poker_player.styles import names as style_names, style_stats
 
 BAR = 30
 
@@ -62,8 +63,24 @@ def format_decision(d, show_reasons: bool = True) -> str:
     return "\n".join(L)
 
 
+def _seat_styles(a, n: int) -> list[str | None]:
+    """Style per seat from --style (everyone) / --styles (p1 first, '?' = unknown player)."""
+    if a.styles:
+        st = [None if x.strip() in ("?", "-", "") else x.strip() for x in a.styles.split(",")]
+        if len(st) != n:
+            raise ValueError(f"--styles has {len(st)} entries for {n} players")
+    else:
+        st = [a.style] * n
+    for x in st:
+        if x is not None and x not in style_names():
+            raise ValueError(f"unknown style {x!r}; choose from {', '.join(style_names())}")
+    return st
+
+
 def _base(a) -> dict:
     players = [{"stack": s} for s in a.stacks] if a.stacks else [{"stack": a.stack}] * a.players
+    players = [dict(p, stats=style_stats(x, a.site, a.stakes), style=x) if x else dict(p)
+               for p, x in zip(players, _seat_styles(a, len(players)))]
     return dict(site=a.site, stakes=a.stakes, big_blind=a.bb, small_blind=a.sb if a.sb is not None else a.bb / 2,
                 ante=a.ante, players=players)
 
@@ -106,6 +123,7 @@ def _hands(text) -> list[str]:
 HELP = """  ?            predict for the player to act       a          let the model act (sampled) and add it
   pN f|cc|cbr X  add an action                       d db Xx..  deal board cards
   hero AhKd    hole cards of the player to act (cleared after each action; 'hero -' to clear)
+  style pN NAME  player N plays a real-data style ('style pN -' = unknown; 'style' lists them)
   why [AsKd 7c2d]  what changes the decision (what-ifs; optional hands to compare)
   undo         remove the last action                show       list actions        reset   new hand
   argmax|sample  prediction mode                    help       this text           quit"""
@@ -157,6 +175,24 @@ def cmd_play(a, P: Predictor) -> int:
                 h = None if len(cmd) < 2 or cmd[1] == "-" else cmd[1]
                 GameState(**base, actions=acts, hero_cards=h)           # validate first
                 hero = h
+            elif cmd[0] == "style":
+                if len(cmd) == 1:
+                    print("  styles: " + ", ".join(style_names()))
+                    print("  seats: " + ", ".join(f"p{k + 1} {p.get('style') or '-'}" for k, p in
+                                                  enumerate(base["players"])))
+                    continue
+                if len(cmd) != 3 or not cmd[1].startswith("p") or not cmd[1][1:].isdigit() \
+                        or not 1 <= int(cmd[1][1:]) <= len(base["players"]):
+                    raise ValueError("usage: style pN NAME (or -)")
+                k, name = int(cmd[1][1:]) - 1, cmd[2]
+                players = [dict(p) for p in base["players"]]
+                if name == "-":
+                    players[k].pop("stats", None)
+                    players[k].pop("style", None)
+                else:
+                    players[k].update(stats=style_stats(name, base["site"], base["stakes"]), style=name)
+                base = dict(base, players=players)
+                print(f"  p{k + 1}: {name if name != '-' else 'unknown player'}")
             elif cmd[0] == "why":
                 st = GameState(**base, actions=acts, hero_cards=hero)
                 for h in cmd[1:]:
@@ -198,6 +234,11 @@ def main(argv=None) -> int:
                         "Ongame, PTY Party, ABS Absolute (default PS)")
     common.add_argument("--stakes", default="100NLH", choices=STAKES)
     common.add_argument("--hero", help="cards of the player to act, e.g. AhKd")
+    styles = ", ".join(style_names())
+    common.add_argument("--style", help=f"every player plays this real-data style ({styles}); default: unknown "
+                        "players (the site x stakes average new player)")
+    common.add_argument("--styles", help="style per player, p1 first, '?' = unknown, e.g. "
+                        "'?,tight-aggressive,loose-passive,?,?,maniac'")
     common.add_argument("--mode", choices=["sample", "argmax"], default="argmax")
     common.add_argument("--reasons", type=int, default=5, help="top reasons to show (0 = none)")
     common.add_argument("--device", default=None, help="torch device for the preflop policy (default: cuda if any)")

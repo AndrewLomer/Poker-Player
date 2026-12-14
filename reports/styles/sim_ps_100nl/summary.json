@@ -1,0 +1,222 @@
+{
+ "site": "PS",
+ "stakes": "100NLH",
+ "seats": [
+  "tight-aggressive",
+  "tight-passive",
+  "loose-aggressive",
+  "loose-passive",
+  "maniac",
+  "tight-aggressive"
+ ],
+ "hands": 30000,
+ "minutes": 13.7,
+ "real_files": 400,
+ "styles": {
+  "tight-aggressive": {
+   "player_hands": 59224,
+   "real_player_hands": 233955,
+   "VPIP": {
+    "sim": 0.1593,
+    "real_full_tables": 0.1782,
+    "preset": 0.1608
+   },
+   "PFR": {
+    "sim": 0.1145,
+    "real_full_tables": 0.1392,
+    "preset": 0.1257
+   },
+   "limp": {
+    "sim": 0.0188,
+    "real_full_tables": 0.0184,
+    "preset": 0.022
+   },
+   "3-bet": {
+    "sim": 0.0494,
+    "real_full_tables": 0.0505,
+    "preset": 0.0488
+   },
+   "fold to 3-bet": {
+    "sim": 0.6518,
+    "real_full_tables": 0.6072,
+    "preset": 0.5918
+   },
+   "c-bet": {
+    "sim": 0.6929,
+    "real_full_tables": 0.6833,
+    "preset": 0.6924
+   },
+   "AF": {
+    "sim": 3.0538,
+    "real_full_tables": 3.2936,
+    "preset": 3.4447
+   },
+   "bb_per_100": 7.5,
+   "bb_per_100_se": 3.5
+  },
+  "tight-passive": {
+   "player_hands": 29543,
+   "real_player_hands": 93259,
+   "VPIP": {
+    "sim": 0.1854,
+    "real_full_tables": 0.209,
+    "preset": 0.189
+   },
+   "PFR": {
+    "sim": 0.1077,
+    "real_full_tables": 0.1093,
+    "preset": 0.1004
+   },
+   "limp": {
+    "sim": 0.0533,
+    "real_full_tables": 0.0817,
+    "preset": 0.0762
+   },
+   "3-bet": {
+    "sim": 0.0312,
+    "real_full_tables": 0.0293,
+    "preset": 0.0293
+   },
+   "fold to 3-bet": {
+    "sim": 0.5084,
+    "real_full_tables": 0.4837,
+    "preset": 0.4866
+   },
+   "c-bet": {
+    "sim": 0.5571,
+    "real_full_tables": 0.5889,
+    "preset": 0.592
+   },
+   "AF": {
+    "sim": 2.1402,
+    "real_full_tables": 1.75,
+    "preset": 1.7921
+   },
+   "bb_per_100": -4.2,
+   "bb_per_100_se": 4.8
+  },
+  "loose-aggressive": {
+   "player_hands": 29508,
+   "real_player_hands": 133325,
+   "VPIP": {
+    "sim": 0.2574,
+    "real_full_tables": 0.2491,
+    "preset": 0.2874
+   },
+   "PFR": {
+    "sim": 0.2003,
+    "real_full_tables": 0.1781,
+    "preset": 0.209
+   },
+   "limp": {
+    "sim": 0.0116,
+    "real_full_tables": 0.0357,
+    "preset": 0.0398
+   },
+   "3-bet": {
+    "sim": 0.0552,
+    "real_full_tables": 0.0647,
+    "preset": 0.0724
+   },
+   "fold to 3-bet": {
+    "sim": 0.4806,
+    "real_full_tables": 0.5128,
+    "preset": 0.5057
+   },
+   "c-bet": {
+    "sim": 0.6227,
+    "real_full_tables": 0.652,
+    "preset": 0.6511
+   },
+   "AF": {
+    "sim": 2.5614,
+    "real_full_tables": 2.308,
+    "preset": 2.3789
+   },
+   "bb_per_100": 6.8,
+   "bb_per_100_se": 6.3
+  },
+  "loose-passive": {
+   "player_hands": 29120,
+   "real_player_hands": 20297,
+   "VPIP": {
+    "sim": 0.4751,
+    "real_full_tables": 0.4474,
+    "preset": 0.4974
+   },
+   "PFR": {
+    "sim": 0.1189,
+    "real_full_tables": 0.1023,
+    "preset": 0.1245
+   },
+   "limp": {
+    "sim": 0.3558,
+    "real_full_tables": 0.3759,
+    "preset": 0.4009
+   },
+   "3-bet": {
+    "sim": 0.0303,
+    "real_full_tables": 0.031,
+    "preset": 0.0403
+   },
+   "fold to 3-bet": {
+    "sim": 0.3602,
+    "real_full_tables": 0.3235,
+    "preset": 0.3215
+   },
+   "c-bet": {
+    "sim": 0.6372,
+    "real_full_tables": 0.6712,
+    "preset": 0.6715
+   },
+   "AF": {
+    "sim": 1.9428,
+    "real_full_tables": 1.9802,
+    "preset": 1.9995
+   },
+   "bb_per_100": -15.8,
+   "bb_per_100_se": 7.0
+  },
+  "maniac": {
+   "player_hands": 29653,
+   "real_player_hands": 3754,
+   "VPIP": {
+    "sim": 0.4087,
+    "real_full_tables": 0.3354,
+    "preset": 0.5905
+   },
+   "PFR": {
+    "sim": 0.2704,
+    "real_full_tables": 0.2251,
+    "preset": 0.4487
+   },
+   "limp": {
+    "sim": 0.0661,
+    "real_full_tables": 0.0577,
+    "preset": 0.0648
+   },
+   "3-bet": {
+    "sim": 0.0946,
+    "real_full_tables": 0.0903,
+    "preset": 0.1625
+   },
+   "fold to 3-bet": {
+    "sim": 0.4475,
+    "real_full_tables": 0.3217,
+    "preset": 0.4131
+   },
+   "c-bet": {
+    "sim": 0.6813,
+    "real_full_tables": 0.6272,
+    "preset": 0.6217
+   },
+   "AF": {
+    "sim": 2.619,
+    "real_full_tables": 2.125,
+    "preset": 2.5595
+   },
+   "bb_per_100": -1.7,
+   "bb_per_100_se": 8.4
+  }
+ }
+}

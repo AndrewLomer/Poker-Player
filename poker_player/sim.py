@@ -119,6 +119,24 @@ class Profiles:
             by = {k: v.to_numpy(float) for k, v in st.groupby("player")["stack_bb"]}
             self.stacks = [by.get(name, pooled) for name in self.player]
 
+    @classmethod
+    def from_styles(cls, styles: list[str], site: str, stakes: str, hands: int = 1000) -> "Profiles":
+        """One profile per real-data style (poker_player.styles): its per-hand counts x `hands` as whole counts.
+        Seat them with Table(seat_profiles=...): the seat keeps its style for the whole run (stats still update)."""
+        from poker_player.styles import per_hand
+
+        self = cls.__new__(cls)
+        uniq = list(dict.fromkeys(styles))
+        self.player = np.array(uniq)
+        self.ev = np.array([[round(per_hand(n, site, stakes)[c] * hands) for c in EVENT_COLS] for n in uniq], float)
+        self.sz = np.array([[per_hand(n, site, stakes)[c] * hands for c in SIZE_EVENT_COLS] for n in uniq], float)
+        for c in ("n_open", "n_open_min", "n_rr", "n_bet", "n_praise", "n_aggr", "n_allin"):   # counts are whole
+            k = SIZE_EVENT_COLS.index(c)
+            self.sz[:, k] = np.round(self.sz[:, k])
+        self.p = np.full(len(uniq), 1 / len(uniq))
+        self.sessions, self.sess, self.stacks = np.array([10 ** 9]), None, []
+        return self
+
     def history(self, j: int, u: float, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
         """Event counts of a random share u of profile j's real hands: whole counts, as a real player's earlier hands
         are. (Scaling the month's counts by u instead gave fractional counts that carry the player's long-run rates
@@ -181,7 +199,8 @@ class Profiles:
 
 class Table:
     def __init__(self, tid: int, n: int, site: str, stakes: str, stack_bb: float, rng: np.random.Generator,
-                 history: History | None = None, profiles: Profiles | None = None, real_stacks: bool = False):
+                 history: History | None = None, profiles: Profiles | None = None, real_stacks: bool = False,
+                 seat_profiles: list[int] | None = None):
         self.tid, self.n, self.site, self.stakes, self.rng = tid, n, site, stakes, rng
         self.bb = stakes_big_blind(stakes)
         self.sb = self.bb / 2
@@ -194,6 +213,7 @@ class Table:
         self.profile = [-1] * n            # profile index per seat (-1: no profile)
         self.left = [10 ** 9] * n          # hands left in the seat's session
         self.joined = 0
+        self.seat_profiles = seat_profiles            # fixed profile per seat (styles), never leaves
         if profiles is not None:
             for k in range(n):
                 self._seat(k, first=True)
@@ -204,7 +224,10 @@ class Table:
 
     def _seat(self, k: int, first: bool = False) -> None:
         """A new real-player profile takes seat k (first: the session in progress when the table starts)."""
-        j, u, length = self.profiles.draw(self.rng, first)
+        if self.seat_profiles is not None:
+            j, u, length = self.seat_profiles[k], 1.0, 10 ** 9
+        else:
+            j, u, length = self.profiles.draw(self.rng, first)
         self.joined += 1
         self.names[k] = f"t{self.tid}j{self.joined}"
         self.profile[k], self.left[k] = j, length
@@ -322,7 +345,8 @@ def phh(hand: dict, site: str, stakes: str, k: int) -> str:
 
 def simulate(P, site: str, stakes: str, n_players: int = 6, hands: int = 1000, tables: int = 32,
              stack_bb: float = 100, seed: int = 0, pop: dict | None = None, profiles: Profiles | None = None,
-             real_stacks: bool = False, on_step=None) -> Iterator[tuple[dict, list[dict]]]:
+             real_stacks: bool = False, on_step=None,
+             seat_profiles: list[int] | None = None) -> Iterator[tuple[dict, list[dict]]]:
     """Yield (hand record, decision rows) for `hands` hands in total, spread over `tables` tables."""
     warnings.filterwarnings("ignore", message="A card being dealt", category=UserWarning)
     rng = np.random.default_rng(seed)
@@ -331,7 +355,7 @@ def simulate(P, site: str, stakes: str, n_players: int = 6, hands: int = 1000, t
     history = History(pop)
     per = [hands // tables + (t < hands % tables) for t in range(tables)]
     T = [Table(t, n_players, site, stakes, stack_bb, np.random.default_rng([seed, t]), history, profiles,
-               real_stacks)
+               real_stacks, seat_profiles)
          for t in range(tables)]
     live = [t for t, k in zip(T, per) if k > 0]
     for t in live:

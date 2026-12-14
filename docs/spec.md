@@ -39,7 +39,13 @@ model is calibrated. See the model card.
 Considered and not chosen:
 - one model of winning regulars only: too little data, and not the goal;
 - a single named player: too little data;
-- learned player embeddings (task 6.3): not needed yet, since the statistics already carry the style.
+- learned player embeddings (task 6.3): not needed, since the statistics already carry the style.
+
+Named styles come from the data instead (`poker_player/styles.py`, `reports/styles/report.md`): real players with
+300+ hands clustered on VPIP, PFR, limp, 3-bet and AF into tight-aggressive, tight-passive, loose-aggressive,
+loose-passive and maniac. A style's preset is its players' pooled statistics, for the site and stakes where possible.
+Styles are regions of a continuum, not separate types. Seated at a simulated 6-max table, each style plays close to
+how real players of that style played at full 6-handed tables (`reports/styles/sim_ps_100nl`).
 
 ## Data
 

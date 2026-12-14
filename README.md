@@ -21,7 +21,12 @@ pytest
 python -m poker_player.cli predict --players 6 --stakes 100NLH --actions "p3 f, p4 f, p5 cbr 3" --hero AhKd
 python -m poker_player.cli predict ... --explain --vs-hands AsKd,7c2d   # what changes the decision (what-ifs)
 python -m poker_player.cli play     # interactive ('why' = what-ifs for the current spot)
+python -m poker_player.cli predict ... --styles "?,loose-passive,?,?,?,?"   # players play real-data styles
 ```
+
+Styles (from clusters of real players): tight-aggressive, tight-passive, loose-aggressive, loose-passive, maniac;
+`--style X` = everyone, play mode `style pN X`. A table of chosen styles in the simulator:
+`python scripts/style_table.py --styles tight-aggressive,loose-passive,... --out reports/styles/x` (needs no data).
 
 From Python: `poker_player.predict.Predictor().predict(GameState(...))`.
 Simulate model players at a table: `python scripts/simulate.py --site PS --stakes 100NLH --hands 30000 --out reports/sim/x`
@@ -63,7 +68,7 @@ The rest of this README is the project's working notes (decisions, experiments, 
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 127 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 130 tests should pass (API tests skip without models/).
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
 
@@ -760,6 +765,28 @@ The rest of this README is the project's working notes (decisions, experiments, 
   over-prediction). Caveats: marginal comparisons (bins also differ in site / stakes; the residual check controls
   for those), checked on LightGBM, which the neural model starts from and which the explain what-ifs on the neural
   model agree with in size (~1% of decisions moved).
+- Player styles from real data (tasks 6.3 / 10.2, 2026-12-14; scripts/build_styles.py -> poker_player/styles.json,
+  shipped with the code, no model release; poker_player/styles.py; reports/styles/report.md; tests/test_styles.py).
+  Players with >= 300 hands in the 8 six-max profiles_v1 folders (33,612), month stats VPIP, PFR, limp, 3-bet, log AF,
+  standardised; k-means k = 5, folders weighted equally; clusters named by nearest (VPIP, PFR) archetype. Styles are
+  a continuum (silhouette 0.45 at k = 2, 0.24 at k = 5), so a style is a typical point, not a type. Pooled stats
+  (VPIP / PFR / limp / 3-bet / AF): tight-aggressive 16.1 / 12.1 / 2.9 / 4.7 / 3.46 (43% of 6-max hands by classified
+  players), tight-passive 19.9 / 8.4 / 11.8 / 2.5 / 1.84 (23%), loose-aggressive 28.5 / 20.0 / 5.4 / 7.2 / 2.50 (26%),
+  loose-passive 46.9 / 10.0 / 41.1 / 3.2 / 1.80 (8%), maniac 57.9 / 43.2 / 7.4 / 15.6 / 2.58 (0.6%). Presets are per
+  site x stakes where a folder has >= 30 players of the style, else pooled; stats count all table sizes, as the
+  model's stat inputs do in training. FOUND: the maniac cluster is mostly heads-up specialists (8% of their hands at
+  full 6-handed tables; PS 100NL sample: 126K of 134K hands heads-up, VPIP 61% there vs 32% at 6-handed tables).
+  Uses: CLI `--style X` / `--styles "?,loose-passive,..."` (`?` = unknown; a leading '-' would be read as an option),
+  play `style pN X`; explain's player-type what-ifs now use these presets (were made-up stats); simulator
+  `Profiles.from_styles` + `Table(seat_profiles=...)` seat fixed styles (history = the style's per-hand counts x 1000
+  hands, then updated by play). Check (scripts/style_table.py -> reports/styles/sim_ps_100nl; PS 100NL, seats TAG,
+  TP, LAG, LP, maniac, TAG; 30k hands, 100 bb, 17 min) vs real players of each style at full 6-handed tables (400
+  files): VPIP sim / real TAG 15.9 / 17.8, TP 18.5 / 20.9, LAG 25.7 / 24.9, LP 47.5 / 44.7, maniac 40.9 / 33.5; PFR
+  11.4 / 13.9, 10.8 / 10.9, 20.0 / 17.8, 11.9 / 10.2, 27.0 / 22.5; 3-bet within 1 pt everywhere; limp low for TP
+  (5.3 / 8.2) and LAG (1.2 / 3.6); c-bet within 4 pts; AF TP 2.14 / 1.75 (others within 0.25). Order of every stat
+  across styles kept. Win rates at that table: TAG +7.5 +- 6.9 bb/100, LAG +6.8 +- 12.4, maniac -1.7 +- 16.4, TP
+  -4.2 +- 9.5, LP -15.8 +- 13.7. Caveat: the maniac at a 6-max table is +7 pts VPIP looser than those players at 6-max
+  (its preset is mostly heads-up play, only 3,754 real 6-handed hands).
 - GitHub test runs (task 0.6, 2026-12-12): .github/workflows/tests.yml runs pytest on every push to main and every pull
   request (also by hand: Actions tab -> tests -> Run workflow). Ubuntu, Python 3.12, CPU-only torch, packages pinned
   in requirements-ci.txt to this machine's versions; models from the release in download_models.py, cached per release.

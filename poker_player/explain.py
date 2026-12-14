@@ -6,21 +6,14 @@ probabilities is the effect of that input, on the real model (the card model wit
 without), not on a stand-in. Things that cannot be changed legally (a bet so big the new stacks can't cover it, a
 smaller bet below the minimum) are left out.
 
-Player types are illustrative stat profiles (hands_seen 500, so the model trusts them): they show how the model
-reacts to a player's tendencies, not real clusters of players.
+Player types are real-data style presets (poker_player.styles: pooled stats of clusters of real players, for the
+spot's site x stakes where available, hands_seen 1000).
 """
 
 from __future__ import annotations
 
 from poker_player.features import STAKES
-
-TYPES = {
-    "tight-aggressive": dict(vpip=0.20, pfr=0.16, threebet=0.07, limp=0.02, fold_to_3bet=0.55, cbet=0.70, af=3.0),
-    "loose-aggressive": dict(vpip=0.38, pfr=0.28, threebet=0.12, limp=0.04, fold_to_3bet=0.40, cbet=0.75, af=3.5),
-    "loose-passive": dict(vpip=0.45, pfr=0.08, threebet=0.03, limp=0.30, fold_to_3bet=0.40, cbet=0.50, af=1.2),
-    "tight-passive": dict(vpip=0.13, pfr=0.08, threebet=0.03, limp=0.04, fold_to_3bet=0.70, cbet=0.55, af=1.5),
-}
-HANDS_SEEN = 500.0
+from poker_player.styles import names as style_names, style_stats
 
 
 def _probs(d) -> tuple[float, float, float]:
@@ -42,8 +35,8 @@ def _with_players(state, change):
     return type(state)(**d)
 
 
-def _type_stats(name: str) -> dict:
-    return {**TYPES[name], "hands_seen": HANDS_SEEN}
+def _type_stats(name: str, state) -> dict:
+    return style_stats(name, state.site, state.stakes)
 
 
 def _last_bet(state, actor: int):
@@ -71,15 +64,16 @@ def variants(P, state, vs_hands=()) -> list[tuple[str, str, object]]:
     if hero_stats is not None:
         out.append(("you", "you: a new player (no history)",
                     _with_players(state, lambda i, p: {**p, "stats": None} if i == actor else p)))
-    for name in TYPES:
+    for name in style_names():
         out.append(("you", f"you: {name}",
-                    _with_players(state, lambda i, p, n=name: {**p, "stats": _type_stats(n)} if i == actor else p)))
+                    _with_players(state, lambda i, p, n=name: {**p, "stats": _type_stats(n, state)} if i == actor
+                                  else p)))
     if any(p.stats is not None for i, p in enumerate(state.players) if i != actor):
         out.append(("opponents", "opponents: unknown players",
                     _with_players(state, lambda i, p: p if i == actor else {**p, "stats": None})))
     for name in ("tight-aggressive", "loose-passive"):
         out.append(("opponents", f"opponents: all {name}",
-                    _with_players(state, lambda i, p, n=name: p if i == actor else {**p, "stats": _type_stats(n)})))
+                    _with_players(state, lambda i, p, n=name: p if i == actor else {**p, "stats": _type_stats(n, state)})))
     if all(p.stack is not None for p in state.players):
         for bb in (30, 200):
             out.append(("stacks", f"everyone {bb} bb deep",

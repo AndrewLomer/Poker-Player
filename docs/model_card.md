@@ -20,11 +20,12 @@ optimal (GTO). See [spec.md](spec.md).
 | Amount within a bucket | `size_within_v1`: 100 real sizes per site × bucket × street | 1,200 training files |
 | Reasons, and offset for the card models | `main`: LightGBM fold/call/raise | 30M decisions |
 | Defaults for unknown players | `population_v1.json`: per site × stakes | training data |
+| Player style presets | `styles.json`: pooled stats of 5 clusters of real players | profiles of 8 site × stakes folders |
 
 ## Intended use
 
 - Studying how typical players of a site and stakes act, and how often.
-- Simulating realistic opponents (`scripts/simulate.py`).
+- Simulating realistic opponents (`scripts/simulate.py`), including tables of chosen real-data styles (`--styles`, `scripts/style_table.py`).
 - Research on imitation learning with hidden information.
 
 ## Not intended for
@@ -99,6 +100,11 @@ Details are in [metrics.md](metrics.md).
   32-53%), i.e. could not tell the model from real players (reports/review/r1.md). One reviewer and 80 spots is a
   small test; spots where both options read the same were dropped first.
 - **Not tested.** Per-player imitation is not scored.
+
+- **Styles.** The maniac preset comes mostly from heads-up specialists (8% of their hands were at full 6-handed
+  tables). At a 6-max table the model plays it looser than those players really did there (VPIP 41% vs 34%, PFR
+  27% vs 23%). The other four styles are within 3 points of real VPIP and PFR at 6-handed tables. Limps of the
+  tight-passive and loose-aggressive styles come out low (5.3% vs 8.2%, 1.2% vs 3.6%).
 
 ## Ethics and privacy
 
