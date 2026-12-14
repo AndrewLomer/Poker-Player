@@ -19,6 +19,8 @@
   header .title { font-weight: 600; }
   header .meta { color: var(--muted); }
   header .net { margin-left: auto; font-variant-numeric: tabular-nums; }
+  header .revlink { color: var(--muted); text-decoration: none; border: 1px solid #3a4858; border-radius: 8px; padding: 4px 10px; font-size: 13px; }
+  header .revlink:hover { color: inherit; }
   .pos { color: var(--good); } .neg { color: var(--bad); }
   #tablewrap { position: relative; display: flex; align-items: center; justify-content: center; padding: 20px; min-height: 0; }
   #table { position: relative; width: min(100%, 900px); aspect-ratio: 16 / 9; }
@@ -87,6 +89,7 @@
     <span class="meta" id="meta"></span>
     <span class="meta" id="handno"></span>
     <span class="net" id="net"></span>
+    <a class="revlink" href="/review" target="_blank" rel="noopener" title="Stats and hand replays of saved sessions (new tab)">Stats &amp; replays ↗</a>
   </header>
   <div id="tablewrap">
     <div id="table">

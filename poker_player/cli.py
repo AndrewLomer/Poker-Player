@@ -20,6 +20,7 @@ Practice (you play one seat, the model plays the rest with their own hidden card
     python -m poker_player.cli session --players 6 --seat 4       # stacks carry over, busted players rebuy
     python -m poker_player.cli stats                               # long-run results and leaks over sessions/
     python -m poker_player.cli practice --web                      # the same in a browser (local page)
+    python -m poker_player.cli stats --web                         # charts, stats and hand replays in a browser
 
 Reminder: players are in PHH order (small blind first, button last); heads-up p1 is the BIG blind. Amounts are
 chips; "cbr X" means bet/raise TO X on this street. For study and analysis, not live play.
@@ -481,12 +482,18 @@ def main(argv=None) -> int:
     st = sub.add_parser("stats", help="your long-run results, stats and leaks over saved practice / session files")
     st.add_argument("files", nargs="*", help="saved .phhs files (default: every file in sessions/)")
     st.add_argument("--min-spot", type=int, default=3, help="decisions of a kind needed to list it as a leak")
+    st.add_argument("--web", action="store_true", help="open the review page (charts, stats, hand replays)")
+    st.add_argument("--port", type=int, default=8765)
+    st.add_argument("--no-browser", action="store_true")
     a = ap.parse_args(argv)
+    if a.cmd == "stats" and a.web:
+        from poker_player.web import serve_review
+        return serve_review(a.files or None, a.port, not a.no_browser)
     if a.cmd == "stats":
         import glob
 
         from poker_player.practice import session_stats
-        files = a.files or sorted(glob.glob("sessions/*.phhs"))
+        files = sorted({f for pat in (a.files or ["sessions/*.phhs"]) for f in (glob.glob(pat) or [pat])})
         if not files:
             print("no saved sessions in sessions/ (python -m poker_player.cli practice saves there)", file=sys.stderr)
             return 2

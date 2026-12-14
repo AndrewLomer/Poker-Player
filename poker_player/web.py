@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PAGE = Path(__file__).parent / "practice_web.html"
+REVIEW_PAGE = Path(__file__).parent / "review_web.html"
 
 
 class Bridge:
@@ -53,7 +54,7 @@ class Bridge:
             with self.cond:
                 while self.answer is None:
                     self.cond.wait()
-                answer, self.prompt = self.answer, None
+                answer = self.answer
         finally:
             self.lock.acquire()
         return answer
@@ -62,7 +63,7 @@ class Bridge:
         with self.cond:
             if self.prompt is None or self.done:
                 return False
-            self.answer = cmd
+            self.answer, self.prompt = cmd, None       # one answer per prompt; the page sees 'busy' at once
             self.cond.notify_all()
             return True
 
@@ -88,7 +89,21 @@ def start_engine(practice, bridge: Bridge) -> threading.Thread:
     return th
 
 
-def make_server(practice, bridge: Bridge, port: int = 8765) -> ThreadingHTTPServer:
+def make_server(practice, bridge: Bridge | None, port: int = 8765, files: list[str] | None = None
+                ) -> ThreadingHTTPServer:
+    """practice / bridge None: the review pages only (stats and replays of saved files). files: glob patterns or
+    paths of saved .phhs (default sessions/*.phhs), re-read on every request so new hands show up."""
+    if not files:                                       # a running session: the folder it saves to
+        save = getattr(practice, "save", None)
+        files = [f"{Path(save).parent}/*.phhs" if save is not None else "sessions/*.phhs"]
+    import glob
+    from urllib.parse import parse_qs, urlparse
+
+    from poker_player.sessions import hands_table, replay_steps, stats_data
+
+    def saved() -> dict[str, Path]:                     # by name: only files from this list are ever opened
+        return {Path(f).name: Path(f) for pat in files for f in sorted(glob.glob(pat)) if f.endswith(".phhs")}
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):                   # keep the terminal quiet
             pass
@@ -101,10 +116,41 @@ def make_server(practice, bridge: Bridge, port: int = 8765) -> ThreadingHTTPServ
             self.end_headers()
             self.wfile.write(body)
 
+        def _json(self, obj, code: int = 200) -> None:
+            self._send(code, json.dumps(obj).encode(), "application/json")
+
         def do_GET(self):
-            if self.path in ("/", "/index.html"):
+            url = urlparse(self.path)
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            if url.path in ("/", "/index.html"):
+                if practice is None:
+                    self.send_response(302)
+                    self.send_header("Location", "/review")
+                    self.end_headers()
+                    return
                 return self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
-            if self.path.startswith("/state"):
+            if url.path == "/review":
+                return self._send(200, REVIEW_PAGE.read_bytes(), "text/html; charset=utf-8")
+            if url.path in ("/api/stats", "/api/hands", "/api/replay"):
+                # the running session appends to its file between hands: read while the engine is not writing
+                if bridge is not None and not bridge.lock.acquire(timeout=30):
+                    return self._json({"error": "busy"}, 503)
+                try:
+                    if url.path == "/api/stats":
+                        return self._json(stats_data(list(saved().values())))
+                    if url.path == "/api/hands":
+                        return self._json(hands_table(list(saved().values())))
+                    path = saved().get(q.get("file", ""))
+                    if path is None:
+                        return self._json({"error": "unknown file"}, 404)
+                    try:
+                        return self._json(replay_steps(path, int(q.get("hand", "0"))))
+                    except (KeyError, ValueError):
+                        return self._json({"error": "unknown hand"}, 404)
+                finally:
+                    if bridge is not None:
+                        bridge.lock.release()
+            if url.path == "/state" and practice is not None:
                 since = 0
                 if "since=" in self.path:
                     try:
@@ -127,7 +173,7 @@ def make_server(practice, bridge: Bridge, port: int = 8765) -> ThreadingHTTPServ
             self._send(404, b"not found", "text/plain")
 
         def do_POST(self):
-            if self.path != "/action":
+            if self.path != "/action" or bridge is None:
                 return self._send(404, b"not found", "text/plain")
             try:
                 n = int(self.headers.get("Content-Length", 0))
@@ -138,6 +184,30 @@ def make_server(practice, bridge: Bridge, port: int = 8765) -> ThreadingHTTPServ
             self._send(200 if ok else 409, json.dumps({"ok": ok}).encode(), "application/json")
 
     return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+
+def _open(url: str) -> None:
+    try:
+        import webbrowser
+        webbrowser.open(url)
+    except Exception:                                   # noqa: BLE001 - no browser is fine, the URL is printed
+        pass
+
+
+def serve_review(files: list[str] | None = None, port: int = 8765, open_browser: bool = True) -> int:
+    """The review pages alone (CLI `stats --web`): stats and replays of saved files, no game."""
+    server = make_server(None, None, port, files)
+    url = f"http://127.0.0.1:{server.server_address[1]}/review"
+    print(f"Review at {url}  (Ctrl-C here to stop)", flush=True)
+    if open_browser:
+        _open(url)
+    try:
+        server.serve_forever(poll_interval=0.2)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
 
 
 def serve(practice, bridge: Bridge, port: int = 8765, open_browser: bool = True) -> int:
@@ -152,11 +222,7 @@ def serve(practice, bridge: Bridge, port: int = 8765, open_browser: bool = True)
     engine = start_engine(practice, bridge)
     print(f"Practice table at {url}  (Ctrl-C here to stop)", flush=True)
     if open_browser:
-        try:
-            import webbrowser
-            webbrowser.open(url)
-        except Exception:                               # noqa: BLE001 - no browser is fine, the URL is printed
-            pass
+        _open(url)
     try:
         server.serve_forever(poll_interval=0.2)
     except KeyboardInterrupt:

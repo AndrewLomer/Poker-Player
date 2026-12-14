@@ -38,6 +38,7 @@ python -m poker_player.cli session --players 6 --seat 4    # same, stacks carry 
 python -m poker_player.cli play --load sessions/X.phhs --hand 3   # step through a saved hand: next, goto K, end
 python -m poker_player.cli stats    # all saved sessions: results, your stats, by position, spots you were often rare
 python -m poker_player.cli practice --web    # play in the browser: http://127.0.0.1:8765 (session --web too)
+python -m poker_player.cli stats --web       # browser: result chart, your stats, by position, leaks, hand replays
 ```
 
 Styles (from clusters of real players): tight-aggressive, tight-passive, loose-aggressive, loose-passive, maniac;
@@ -84,7 +85,7 @@ The rest of this README is the project's working notes (decisions, experiments, 
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 142 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 143 tests should pass (API tests skip without models/).
 - Lint: `ruff check .` (settings in ruff.toml; also in pre-commit and the GitHub run). No `ruff format`.
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
@@ -860,4 +861,19 @@ The rest of this README is the project's working notes (decisions, experiments, 
   key never bets), log with the review, Session stats, Quit with a summary. Hands are saved as in the terminal
   mode. Checked with headless Chrome screenshots (in a hand and after a showdown) and over HTTP in the test.
   Your own lines now read "You (BTN) raise to 9" (verbs agree).
+- Stats page and hand replays in the browser (2026-12-14, user request; poker_player/sessions.py,
+  poker_player/review_web.html, tests/test_web.py). `stats --web [files]` serves /review alone; during practice /
+  session --web the page header links to it (same server, the session's save folder, re-read on each request, read
+  under the engine lock so a hand being written is never half-read). Stats tab: tiles (hands, result, bb/100 with the
+  luck caveat, closest style, share of rare decisions), cumulative result line chart (one series, hairline grid,
+  dashed zero line, crosshair tooltip; click a hand to replay it), your stats table, bb/100 by position (bars + the
+  same numbers as a table), leak list, per-file table. Hands tab: every saved hand of yours (newest first, grouped by
+  file; filters showdowns / rare plays / +-20 bb / won / lost) and a replay: the table at each step (stacks, bets,
+  folded seats, board, pot, results at the end), step list, buttons / slider / arrow keys / space to play, "reveal
+  all cards" (off: only your cards and those shown at showdown), and at each of your decisions the model's
+  probabilities for the spot with your action marked (rare < 10%). Links: /review?file=X.phhs&hand=N&step=K.
+  The stats code moved from practice.py to sessions.py (stats_data = numbers, stats_text = the terminal lines;
+  `cli stats` output unchanged, now also expands quoted patterns); replay_steps is built from pokerkit's states.
+  Fixed on the way: a quick second click could be refused (the old prompt stayed visible until the engine woke;
+  Bridge.send now clears it at once). Checked with headless Chrome screenshots of both tabs on 56 saved hands.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).
