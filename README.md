@@ -26,7 +26,8 @@ python -m poker_player.cli play     # interactive ('why' = what-ifs for the curr
 #   'show' = actions plus every player's stack, chips in this street, folded / all-in, and the pot
 #   the prompt names the player to act ('p6 (BTN) to act, stack 100, 3 to call >'); 'f' / 'cc' / 'cbr X' alone act for them
 #   'auto p5' = the model plays everyone else until p5 is to act (or the street / hand ends); 'argmax' = most
-#   likely action instead of a random draw (players without cards then mostly fold preflop)
+#   likely action instead of a random draw, for players with cards only ('a' / 'auto'; without cards the most
+#   likely action is nearly always a preflop fold, so those players still draw)
 python -m poker_player.cli predict ... --styles "?,loose-passive,?,?,?,?"   # players play real-data styles
 ```
 

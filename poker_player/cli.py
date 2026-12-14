@@ -134,7 +134,7 @@ HELP = """  ?            predict for the player to act       a          let the 
   style pN NAME  player N plays a real-data style ('style pN -' = unknown; 'style' lists them)
   why [AsKd 7c2d]  what changes the decision (what-ifs; optional hands to compare)
   show         actions, stacks, bets, pot            undo       remove the last action   reset   new hand
-  argmax|sample  prediction mode                    help       this text           quit"""
+  argmax|sample  prediction mode (a / auto: argmax only for players with cards)                    help       this text           quit"""
 
 
 def _actor(P: Predictor, base: dict, acts: list[str]) -> int | None:
@@ -189,14 +189,21 @@ def _phh_action(d) -> str:
     return f"p{d.player} cbr {d.amount:g}"
 
 
-def _describe(d) -> str:
+def _act_mode(mode: str, cards: str | None) -> str:
+    """Mode for a model action ('a', 'auto'): argmax only for players whose cards are known. Without cards the
+    most likely action averages over every hand they could hold, which is nearly always a fold preflop, so those
+    players draw (sample) instead."""
+    return mode if cards else "sample"
+
+
+def _describe(d, drawn: bool = False) -> str:
     """One line for an automatic action: who, what, and how likely the model made it."""
     what = {"fold": "folds", "check": "checks", "call": f"calls {d.amount:g}" if d.amount else "calls",
             "bet": f"bets {d.amount:g}" if d.amount is not None else "bets all-in",
             "raise": f"raises to {d.amount:g}" if d.amount is not None else "raises all-in"}[d.action]
     p = d.action_probs.get({"check": "call", "bet": "raise"}.get(d.action, d.action))
     return f"  p{d.player} ({d.position}) {what}" + (f"  ({p:.0%})" if p is not None else "") \
-        + ("  [cards]" if d.used_cards else "")
+        + ("  [cards]" if d.used_cards else "") + ("  [drawn: no cards]" if drawn else "")
 
 
 def _no_actor_note(st) -> str | None:
@@ -292,8 +299,11 @@ def cmd_play(a, P: Predictor) -> int:
                 print(format_explain(explain(P, st, vs_hands=cmd[1:])))
             elif cmd[0] in ("?", "a"):
                 cards = hero or hole.get(_actor(P, base, acts))
-                d = P.predict(GameState(**base, actions=acts, hero_cards=cards), mode=mode, n_reasons=a.reasons)
+                m = _act_mode(mode, cards) if cmd[0] == "a" else mode
+                d = P.predict(GameState(**base, actions=acts, hero_cards=cards), mode=m, n_reasons=a.reasons)
                 print(format_decision(d, a.reasons > 0))
+                if m != mode:
+                    print("  (no cards for this player: action drawn at random, not the most likely one)")
                 if cmd[0] == "a":
                     act = _phh_action(d)
                     acts, hero = acts + [act], None
@@ -309,10 +319,11 @@ def cmd_play(a, P: Predictor) -> int:
                     who = _actor(P, base, acts)
                     if who is None or who in stop:
                         break
-                    d = P.predict(GameState(**base, actions=acts, hero_cards=hero or hole.get(who)), mode=mode,
-                                  n_reasons=0)
+                    cards = hero or hole.get(who)
+                    m = _act_mode(mode, cards)
+                    d = P.predict(GameState(**base, actions=acts, hero_cards=cards), mode=m, n_reasons=0)
                     acts, hero = acts + [_phh_action(d)], None
-                    print(_describe(d))
+                    print(_describe(d, drawn=m != mode))
                 note = _no_actor_note(P._replay(GameState(**base, actions=acts), need_actor=False)[0])
                 print(f"  ({note})" if note else f"  (stopped: p{who} to act)")
             else:

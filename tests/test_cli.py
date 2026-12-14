@@ -86,8 +86,10 @@ def test_play_auto(monkeypatch, capsys):
     monkeypatch.setattr("builtins.input", lambda _: next(lines))
     assert main(["play", "--reasons", "0"]) == 0
     out = capsys.readouterr().out
-    assert "(stopped: p6 to act)" in out and "  p3 f, p4 f, p5 f\n" in out       # argmax: unknown hands fold
-    assert "p6 (BTN) raises to" in out and "[cards]" in out                         # AA raises with its cards
+    assert "(stopped: p6 to act)" in out
+    assert out.count("[drawn: no cards]") >= 3                                       # argmax only with cards
+    assert "p6 (BTN) raises to" not in out.split("[drawn")[0]
+    assert any(r.startswith("  p6 (BTN) raises to") and r.endswith("[cards]") for r in out.splitlines())
     assert "hand over" in out or "street complete" in out
     assert "usage: auto [pN ...]" in out
 
