@@ -91,7 +91,9 @@ Details are in [metrics.md](metrics.md).
 - **Reasons.** They come from SHAP on the LightGBM model, so they only approximately explain the neural model's
   probabilities. `--explain` (CLI) instead shows what-ifs through the model that decides: cards, player types,
   stacks, the bet faced, stakes. On real test spots the decision depends most on the player's cards, the bet faced
-  and the player's own stats, and very little on opponents' stats or the stakes (reports/eval/explain).
+  and the player's own stats, and very little on opponents' stats or the stakes (reports/eval/explain). That matches the data: real
+  players at these stakes barely adjust to opponents (1-6 pts even vs extreme ones), and the model tracks those
+  small effects (reports/eval/opponents).
 - **Design choice.** Folding when checking is free gets probability 0. Real players did it 4 times in 8,570 such spots.
 - **Blind human test.** One reviewer, 80 test spots, cards hidden: picked the real player 42.5% of the time (95% CI
   32-53%), i.e. could not tell the model from real players (reports/review/r1.md). One reviewer and 80 spots is a

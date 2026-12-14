@@ -745,8 +745,21 @@ The rest of this README is the project's working notes (decisions, experiments, 
   -> reports/eval/explain (2,000 test decisions, 500 per street, 8 min): mean share of decisions moved, all streets:
   cards 19.9% (preflop 37.6%, selected showdown sample, n 619), bet faced x2 12.2%, the player's own stats 8.9%
   (preflop 16.2%, postflop 6-7%), stacks -> 100 bb 1.4%, opponents' stats 1.0%, 25NL <-> 400NL 0.8%. So the model
-  mostly reads the player's own tendencies and the bet size, and barely the opponents' stats or the stakes (why
-  not checked; stacks move little partly because most real stacks are near 100 bb already).
+  mostly reads the player's own tendencies and the bet size, and barely the opponents' stats or the stakes (stacks
+  move little partly because most real stacks are near 100 bb already; opponents: next note).
+- Opponent tendencies (2026-12-14; scripts/opponent_effect.py -> reports/eval/opponents, test split, non-IPN, 1 min).
+  Why does the model barely react to opponents' stats? Not missing information: the villain is known on 86-94% of
+  postflop decisions with a median of ~800-1,000 earlier hands (preflop ~2,100). It is how real players played:
+  they barely adjust. BB facing a steal folds 72.0% vs the tightest openers' quintile and 67.3% vs the loosest (own
+  VPIP quintiles: 81.0% -> 56.0%); facing a c-bet, fold 49.9% -> 48.1% from low to high c-bettors; c-bet chance vs
+  tight / loose callers 70.2% -> 67.7%; river facing a bet vs passive / aggressive bettors 54.6% -> 51.2%. Even vs
+  extreme villains (>= 500 hands) the gap is 1-6 pts. The model (LightGBM main probabilities on the same rows) tracks
+  every bin within ~1 pt, and real-minus-model fold rate over all heads-up postflop spots facing a bet shows no trend
+  by villain AF, VPIP or c-bet decile (-1.3 .. +0.5 pts). So the model is not under-using the stats; no retraining.
+  Small miss: river vs passive bettors (AF < 1.2) model folds 59.5% vs real 56.0 +- 3.8 (the known river fold
+  over-prediction). Caveats: marginal comparisons (bins also differ in site / stakes; the residual check controls
+  for those), checked on LightGBM, which the neural model starts from and which the explain what-ifs on the neural
+  model agree with in size (~1% of decisions moved).
 - GitHub test runs (task 0.6, 2026-12-12): .github/workflows/tests.yml runs pytest on every push to main and every pull
   request (also by hand: Actions tab -> tests -> Run workflow). Ubuntu, Python 3.12, CPU-only torch, packages pinned
   in requirements-ci.txt to this machine's versions; models from the release in download_models.py, cached per release.
