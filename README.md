@@ -24,6 +24,7 @@ python -m poker_player.cli predict ... --explain --vs-hands AsKd,7c2d   # what c
 python -m poker_player.cli play     # interactive ('why' = what-ifs for the current spot)
 #   in play: 'cards p5 Js9s' keeps p5's cards for the whole hand; 'hero AhKd' = the next decision only
 #   'show' = actions plus every player's stack, chips in this street, folded / all-in, and the pot
+#   the prompt names the player to act ('p6 (BTN) to act, stack 100, 3 to call >'); 'f' / 'cc' / 'cbr X' alone act for them
 python -m poker_player.cli predict ... --styles "?,loose-passive,?,?,?,?"   # players play real-data styles
 ```
 
@@ -71,7 +72,7 @@ The rest of this README is the project's working notes (decisions, experiments, 
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 132 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 133 tests should pass (API tests skip without models/).
 - Lint: `ruff check .` (settings in ruff.toml; also in pre-commit and the GitHub run). No `ruff format`.
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.

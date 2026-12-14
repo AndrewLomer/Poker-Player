@@ -12,6 +12,7 @@ Interactive (build a hand action by action; the model's view is shown after each
     > hero AhKd         cards of the player to act           > d db Ks8h4d  deal the flop
     > cards p5 Js9s     player 5's cards for the whole hand (used whenever p5 is to act)
     > a                 let the model act (sampled)           > undo / reset / show / help / quit
+    The prompt names the player to act, e.g. "[3 actions] p6 (BTN) to act, stack 100, 3 to call >"; "f" alone = they fold.
 
 Reminder: players are in PHH order (small blind first, button last); heads-up p1 is the BIG blind. Amounts are
 chips; "cbr X" means bet/raise TO X on this street. For study and analysis, not live play.
@@ -27,6 +28,7 @@ from collections import Counter
 from poker_player.explain import explain, format_explain
 from poker_player.features import SITES, STAKES
 from poker_player.predict import GameState, Predictor
+from poker_player.replay import position_labels
 from poker_player.styles import names as style_names
 from poker_player.styles import style_stats
 
@@ -123,7 +125,7 @@ def _hands(text) -> list[str]:
 
 
 HELP = """  ?            predict for the player to act       a          let the model act (sampled) and add it
-  pN f|cc|cbr X  add an action                       d db Xx..  deal board cards
+  pN f|cc|cbr X  add an action ('f', 'cc', 'cbr X' alone = the player to act)   d db Xx..  deal board cards
   hero AhKd    hole cards of the player to act (this decision only; 'hero -' to clear)
   cards pN AhKd  player N's cards for the whole hand, used whenever N is to act ('cards pN -' clears,
                'cards' lists; 'reset' clears all); 'hero' overrides them for one decision
@@ -139,11 +141,29 @@ def _actor(P: Predictor, base: dict, acts: list[str]) -> int | None:
     return None if st.actor_index is None else st.actor_index + 1
 
 
+def _positions(n: int) -> list[str]:
+    """Seat labels in the API's order: PHH order, except heads-up where p1 is the big blind."""
+    return ["BB", "BTN/SB"] if n == 2 else position_labels(n)
+
+
+def _status(P: Predictor, base: dict, acts: list[str]) -> str:
+    """Prompt tail: who is to act, their position and the amount to call; else what the hand needs next."""
+    st = P._replay(GameState(**base, actions=acts), need_actor=False)[0]
+    i = st.actor_index
+    if i is None:
+        note = _no_actor_note(st) or ""
+        return "hand over" if note.startswith("hand over") else note.split(" (")[0].replace("street complete: ", "")
+    owe = min(max(st.bets) - st.bets[i], st.stacks[i])
+    stack = f"{float(st.stacks[i]):g}" if base["players"][i].get("stack") is not None else "?"
+    return (f"p{i + 1} ({_positions(len(st.stacks))[i]}) to act, stack {stack}, "
+            + (f"{float(owe):g} to call" if owe else "check"))
+
+
 def _table(P: Predictor, base: dict, acts: list[str], hole: dict[int, str]) -> list[str]:
     """The table after `acts`: per player stack behind, chips in this street, folded / to act, known cards; the pot."""
     st = P._replay(GameState(**base, actions=acts), need_actor=False)[0]
     n = len(st.stacks)
-    pos = {0: "BB", 1: "BTN/SB"} if n == 2 else {0: "SB", 1: "BB", n - 1: "BTN"}
+    pos = dict(enumerate(_positions(n)))
     known = [p.get("stack") is not None for p in base["players"]]
     rows = []
     for i in range(n):
@@ -181,7 +201,8 @@ def cmd_play(a, P: Predictor) -> int:
     while True:
         try:
             tags = ([f"hero {hero}"] if hero else []) + [f"p{k} {c}" for k, c in sorted(hole.items())]
-            line = input(f"[{len(acts)} actions{', ' + ', '.join(tags) if tags else ''}] > ").strip()
+            line = input(f"[{len(acts)} actions{', ' + ', '.join(tags) if tags else ''}] {_status(P, base, acts)} > ")
+            line = line.strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
@@ -257,6 +278,11 @@ def cmd_play(a, P: Predictor) -> int:
                     acts, hero = acts + [f"p{d.player} {act}"], None
                     print(f"  added: p{d.player} {act}")
             else:
+                if cmd[0] in ("f", "cc", "cbr"):                       # shorthand for the player to act
+                    who = _actor(P, base, acts)
+                    if who is None:
+                        raise ValueError("nobody is to act")
+                    line = f"p{who} {line}"
                 if line.startswith("d db"):
                     dealt = line.split()[-1]
                     held = {dealt[i:i + 2] for i in range(0, len(dealt), 2)} & {

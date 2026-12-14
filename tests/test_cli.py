@@ -50,8 +50,32 @@ def test_play_show_lists_stacks_and_pot(monkeypatch, capsys):
     assert main(["play", "--players", "4", "--stacks", "1000,960,977,1000", "--bb", "10", "--reasons", "0"]) == 0
     rows = [r.split() for r in capsys.readouterr().out.splitlines() if r.startswith(("  p", "  pot"))][-5:]
     assert rows[1][:4] == ["p2", "BB", "stack", "0"] and "(all-in)" in rows[1]      # called 960 all-in
-    assert rows[2][:3] == ["p3", "stack", "17"]                                    # 17 uncalled chips back
+    assert rows[2][:4] == ["p3", "CO", "stack", "17"]                                    # 17 uncalled chips back
     assert rows[0][-1] == "(folded)" and rows[4] == ["pot", "1950"]
+
+
+@pytest.mark.skipif(not have_models, reason="trained models not present")
+def test_play_prompt_names_the_player_to_act(monkeypatch, capsys):
+    """The prompt says who acts (position, amount to call) or what the hand needs; 'f' / 'cc' / 'cbr X' alone act
+    for that player."""
+    from poker_player.cli import main
+    prompts = []
+    lines = iter(["cbr 3", "f", "f", "f", "cc", "p2 cc", "d db Ks8h4d", "cc", "show", "reset", "quit"])
+
+    def fake_input(prompt):
+        prompts.append(prompt.split("] ", 1)[1])
+        return next(lines)
+    monkeypatch.setattr("builtins.input", fake_input)
+    assert main(["play", "--reasons", "0"]) == 0
+    assert prompts[:3] == ["p3 (UTG) to act, stack 100, 1 to call > ", "p4 (HJ) to act, stack 100, 3 to call > ",
+                           "p5 (CO) to act, stack 100, 3 to call > "]
+    assert prompts[5] == "p2 (BB) to act, stack 99, 2 to call > " and prompts[6] == "deal the flop > "
+    assert prompts[7] == "p1 (SB) to act, stack 97, check > " and prompts[8] == "p2 (BB) to act, stack 97, check > "
+    assert "p3 cbr 3, p4 f, p5 f, p6 f, p1 cc, p2 cc, d db Ks8h4d, p1 cc" in capsys.readouterr().out
+    prompts.clear()
+    lines = iter(["p3 cbr 100", "p1 f", "p2 cc", "f", "quit"])
+    assert main(["play", "--players", "3", "--reasons", "0"]) == 0
+    assert prompts[3] == "hand over > " and "error: nobody is to act" in capsys.readouterr().out
 
 
 def test_bad_options_fail_cleanly(capsys):
