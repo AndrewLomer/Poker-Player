@@ -54,8 +54,10 @@ def test_session_carries_stacks_and_rebuys(P):
     assert "You bust and rebuy for 100" in txt and pr.t.rebuys[pr.hero] == 1
     others = [n for n in bank if n != pr.hero]
     assert all(abs(pr.t.bank[n] - bank[n]) < 150 for n in others)   # carried over, not reset to 100
+    k = len(out)
     pr.summary(final=True)
-    assert "your rebuys 1" in out[-2] and out[-1].startswith("  opponents: Seat 2 ")
+    fin = "\n".join(out[k:])
+    assert "your rebuys 1" in fin and "  opponents: Seat 2 " in fin and "your play (2 hands)" in fin
 
 
 def test_cli_practice_and_bad_seat(monkeypatch, capsys):
@@ -68,3 +70,36 @@ def test_cli_practice_and_bad_seat(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "session: stacks carry over" in out and "Session over:" in out
     assert "Seat 1 tight-aggressive, Seat 3 tight-aggressive, Seat 4 tight-aggressive" in out
+
+
+def test_saved_hands_replay_and_load_into_play(P, tmp_path, monkeypatch, capsys):
+    """Every hand goes to the .phhs file with all hole cards and replays in pokerkit to its finishing stacks;
+    'play --load' steps through it; session stats count every hand dealt and hide random styles until the end."""
+    from pokerkit import HandHistory
+
+    from poker_player.cli import main
+    save = tmp_path / "s.phhs"
+    pr, out = run(P, ["c"] * 60, n=4, seat=2, seed=5, carry=True, save=save)
+    for _ in range(3):
+        assert pr.play_hand()
+    k = len(out)
+    pr.summary()
+    mid = "\n".join(out[k:])
+    assert "your play (3 hands)" in mid and "  Seat 1   ?" in mid           # styles stay hidden mid-session
+    k = len(out)
+    pr.summary(final=True)
+    assert "hands saved to" in out[-1] and "Seat 1   " + pr.styles[0] in "\n".join(out[k:])
+    with open(save, "rb") as f:
+        hands = list(HandHistory.load_all(f))
+    assert len(hands) == 3 and "You" in hands[0].players
+    for h in hands:
+        assert sum(a.startswith("d dh") and "?" not in a for a in h.actions) == 4
+        st = list(h)[-1]
+        assert [float(v) for v in st.stacks] == [float(v) for v in h.finishing_stacks]
+    lines = iter(["next", "next", "goto 0", "end", "next", "quit"])
+    monkeypatch.setattr("builtins.input", lambda _: next(lines))
+    assert main(["play", "--load", str(save), "--hand", "2", "--reasons", "0"]) == 0
+    o = capsys.readouterr().out
+    n_act = len([a for a in hands[1].actions if not a.startswith("d dh") and " sm" not in a])
+    assert f"({n_act} actions; every player's cards set)" in o and "[end of hand]" in o
+    assert main(["play", "--load", str(save), "--hand", "9"]) == 2

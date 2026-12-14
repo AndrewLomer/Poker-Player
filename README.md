@@ -34,6 +34,8 @@ python -m poker_player.cli session --players 6 --seat 4    # same, stacks carry 
 #   your actions: f, c, b X / r X (TO X), allin; also hint, show, session, help, quit. Opponents play their own
 #   hidden cards, the board is dealt for you, showdowns are revealed, and each hand ends with a short review.
 #   Opponents: --style / --styles (seat 1 first), else a random mix of real styles revealed when you quit.
+#   Hands are saved to sessions/<date-time>-<mode>.phhs (--save FILE, --no-save); on quit: your stats and closest style.
+python -m poker_player.cli play --load sessions/X.phhs --hand 3   # step through a saved hand: next, goto K, end
 ```
 
 Styles (from clusters of real players): tight-aggressive, tight-passive, loose-aggressive, loose-passive, maniac;
@@ -80,7 +82,7 @@ The rest of this README is the project's working notes (decisions, experiments, 
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 138 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 139 tests should pass (API tests skip without models/).
 - Lint: `ruff check .` (settings in ruff.toml; also in pre-commit and the GitHub run). No `ruff format`.
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
@@ -827,4 +829,11 @@ The rest of this README is the project's working notes (decisions, experiments, 
   real-data styles weighted by their share of 6-max hands, revealed at the end. After each hand: result per player
   and a review of your decisions with the model's probabilities for the spot (`<- rare` when your action had < 10%).
   sim.Table got a `hand_stacks()` hook and seats with no history (seat_profiles entry None).
+  Session stats and hand history (2026-12-14): on quit (and with `session`) your VPIP / PFR / 3-bet / limp / c-bet /
+  fold to 3-bet / AF over the session, the closest real style (styles.classify on your stats as the model sees them,
+  shrunk to the population, so short sessions read as average) and every seat's hands / VPIP / PFR / 3-bet / AF / net
+  (styles' seeded history excluded; random styles shown as '?' until the end). Every hand is appended to a .phhs file
+  (gitignored sessions/) with all hole cards and players named You / Seat N; each replays in pokerkit to its
+  finishing stacks. `play --load FILE --hand N` loads one with every player's cards set; next / goto K / end step
+  through it, and ?, why, auto work at any point.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

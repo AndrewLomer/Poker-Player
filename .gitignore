@@ -16,3 +16,6 @@ reports/styles/*/decisions.parquet
 
 # blind review sets (real hands; only aggregate reports go in reports/)
 reviews/
+
+# practice / session hand histories (python -m poker_player.cli practice)
+sessions/

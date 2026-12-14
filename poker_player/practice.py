@@ -27,13 +27,15 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 
+from poker_player.features import EVENT_COLS, STAT_DEF
 from poker_player.replay import position_labels
-from poker_player.sim import STAT_ROW_COLS, History, Profiles, Table, _fmt, hand_rows
+from poker_player.sim import STAT_ROW_COLS, History, Profiles, Table, _fmt, hand_rows, phh
+from poker_player.styles import classify
 
 HELP = """  f / fold          fold                          c / check / call   check or call
   b X / r X / cbr X  bet or raise TO X             allin              all-in (or call if raising is not allowed)
   hint              what a typical player would do with your hand (model probabilities)
-  show              the table: stacks, bets, folded, board, pot     session   your results so far
+  show              the table: stacks, bets, folded, board, pot     session   your results and stats so far
   help              this text                                       quit      end the session"""
 
 
@@ -68,7 +70,7 @@ class _Table(Table):
 class Practice:
     def __init__(self, P, n: int = 6, seat: int = 1, site: str = "PS", stakes: str = "100NLH", stack_bb: float = 100,
                  styles: list[str | None] | None = None, carry: bool = False, seed: int | None = None,
-                 inp=None, out=None):
+                 inp=None, out=None, save: str | Path | None = None):
         if not 2 <= n <= 10 or not 1 <= seat <= n:
             raise ValueError(f"--seat must be 1..{n} and --players 2..10")
         warnings.filterwarnings("ignore", message="A card being dealt", category=UserWarning)
@@ -97,6 +99,9 @@ class Practice:
         self.seat_of = {name: k + 1 for k, name in enumerate(self.t.names)}
         self.hero = self.t.names[seat - 1]
         self.hands, self.net, self.bb = 0, 0.0, self.t.bb
+        self.ev0 = {k: v.copy() for k, v in self.history.ev.items()}     # styles' seeded counts: not this session
+        self.nets: dict[str, float] = {}
+        self.save = Path(save) if save else None
 
     # ------------------------------------------------------------------ display
     def who(self, i: int) -> str:
@@ -130,10 +135,55 @@ class Practice:
                      + (f"  {_cards(t.holes[i])}" if name == self.hero else "") + (f"  ({', '.join(tags)})" if tags else ""))
         self.out(f"  pot {_fmt(float(st.total_pot_amount))}" + (f"  board {self.board()}" if st.board_cards else ""))
 
+    def counts(self, name: str) -> dict:
+        """This session's event counts of a player (seeded style history excluded)."""
+        e = self.history.ev.get(name, np.zeros(len(EVENT_COLS))) - self.ev0.get(name, 0)
+        return dict(zip(EVENT_COLS, e))
+
+    def rates(self, name: str) -> dict:
+        """Raw rates over this session (None where there was no chance yet)."""
+        E = self.counts(name)
+        E["hands"] = self.hands          # everyone is dealt every hand (a walk has no decision row, but counts)
+        r = {s: (E[m] / E[o] if E[o] else None) for s, (m, o, _) in STAT_DEF.items()}
+        r["hands"] = self.hands
+        return r
+
+    def stats_lines(self, reveal: bool = True) -> list[str]:
+        """Your stats, the closest real style, and every seat's numbers this session."""
+        pct = lambda v: f"{v:5.0%}" if v is not None else "    -"           # noqa: E731
+        af = lambda v: f"{v:4.1f}" if v is not None else "   -"             # noqa: E731
+        me = self.rates(self.hero)
+        L = [f"  your play ({me['hands']} hands): VPIP {pct(me['vpip']).strip()}, PFR {pct(me['pfr']).strip()}, "
+             f"3-bet {pct(me['threebet']).strip()}, limp {pct(me['limp']).strip()}, c-bet {pct(me['cbet']).strip()}, "
+             f"fold to 3-bet {pct(me['fold_to_3bet']).strip()}, AF {af(me['af']).strip()}"]
+        style = classify(self.history.stats(self.hero))
+        L.append(f"  closest real style: {style}" + ("" if me["hands"] >= 100 else
+                 f" (only {me['hands']} hands: stats are pulled toward the average player, read it as a hint)"))
+        L.append("  seat     style              hands   VPIP   PFR  3-bet    AF      net")
+        for k, name in enumerate(self.t.names):
+            r = self.rates(name)
+            who = "You   " if name == self.hero else f"Seat {k + 1}"
+            st = "-" if name == self.hero else (self.styles[k] or "no history") if reveal else "?"
+            L.append(f"  {who}   {st:17} {r['hands']:6d}  {pct(r['vpip'])} {pct(r['pfr'])} {pct(r['threebet'])}  "
+                     f"{af(r['af'])}  {self.nets.get(name, 0.0):+8.2f}")
+        return L
+
+    def write_hand(self, rec: dict) -> None:
+        """Append the hand (all hole cards, PHH) to the save file; players named 'You' / 'Seat N'."""
+        if self.save is None:
+            return
+        named = dict(rec, players=["You" if p == self.hero else f"Seat {self.seat_of[p]}" for p in rec["players"]])
+        self.save.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.save, "a") as f:
+            f.write(phh(named, self.t.site, self.t.stakes, self.hands) + "\n")
+
     def summary(self, final: bool = False) -> None:
         bb100 = self.net / self.bb / self.hands * 100 if self.hands else 0.0
         self.out(f"  {self.hands} hands, you {self.net:+.2f} ({self.net / self.bb:+.1f} bb, {bb100:+.1f} bb/100)"
                  + (f", your rebuys {self.t.rebuys.get(self.hero, 0)}" if self.carry else ""))
+        if not final and self.hands:
+            for line in self.stats_lines(reveal=not self.hidden):
+                self.out(line)
         if final:
             if self.carry and any(v for k, v in self.t.rebuys.items() if k != self.hero):
                 self.out("  table rebuys: " + ", ".join(f"Seat {self.seat_of[k]} {v}" for k, v in
@@ -141,6 +191,12 @@ class Practice:
                                                       if k != self.hero))
             self.out("  opponents: " + ", ".join(f"Seat {k + 1} {s or 'no history'}" for k, s in enumerate(self.styles)
                                                   if k != self.seat - 1))
+            if self.hands:
+                for line in self.stats_lines():
+                    self.out(line)
+            if self.save is not None and self.save.exists():
+                self.out(f"  hands saved to {self.save} (replay one: python -m poker_player.cli play --load "
+                         f"{self.save} --hand N)")
 
     # ------------------------------------------------------------------ your decisions
     def ask(self, ref) -> SimpleNamespace | None:
@@ -262,6 +318,9 @@ class Practice:
             t.bank[name] = round(start + net, 2)
         h = rec["players"].index(self.hero)
         self.hands += 1
+        for name, v in zip(rec["players"], rec["net"]):
+            self.nets[name] = self.nets.get(name, 0.0) + v
+        self.write_hand(rec)
         self.net += rec["net"][h]
         res = [f"{self.who(i).split(' (')[0]} {v:+.2f}" for i, v in enumerate(rec["net"]) if abs(v) >= 0.005]
         self.out("  result: " + ", ".join(res))

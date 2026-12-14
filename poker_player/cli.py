@@ -138,7 +138,28 @@ HELP = """  ?            predict for the player to act       a          let the 
   style pN NAME  player N plays a real-data style ('style pN -' = unknown; 'style' lists them)
   why [AsKd 7c2d]  what changes the decision (what-ifs; optional hands to compare)
   show         actions, stacks, bets, pot            undo       remove the last action   reset   new hand
+  next | goto K | end  step through a hand loaded with 'play --load FILE --hand N'
   argmax|sample  prediction mode (a / auto: argmax only for players with cards)                    help       this text           quit"""
+
+
+def load_hand(path: str, n: int) -> dict:
+    """Hand n (1-based) of a .phhs file (e.g. a practice session's): table settings, actions, hole cards, names."""
+    import re
+
+    from pokerkit import HandHistory
+
+    with open(path, "rb") as f:
+        hands = list(HandHistory.load_all(f))
+    if not 1 <= n <= len(hands):
+        raise ValueError(f"{path} has {len(hands)} hands; --hand must be 1..{len(hands)}")
+    h = hands[n - 1]
+    m = re.search(r"\((\w+) (\d+NLH)", h.venue or "")
+    acts = [a.split("#")[0].strip() for a in h.actions]
+    holes = {int(a.split()[2][1:]): a.split()[3] for a in acts if a.startswith("d dh") and "?" not in a.split()[3]}
+    return dict(stacks=[float(v) for v in h.starting_stacks], sb=float(h.blinds_or_straddles[0]),
+                bb=float(h.blinds_or_straddles[1]), site=m.group(1) if m else None, stakes=m.group(2) if m else None,
+                actions=[a for a in acts if not a.startswith("d dh") and " sm" not in a], holes=holes,
+                players=list(h.players or []), count=len(hands))
 
 
 def _actor(P: Predictor, base: dict, acts: list[str]) -> int | None:
@@ -227,9 +248,16 @@ def _no_actor_note(st) -> str | None:
 def cmd_play(a, P: Predictor) -> int:
     base, acts, hero, mode = _base(a), [], a.hero, a.mode
     hole: dict[int, str] = {}                                           # cards pN: kept for the whole hand
+    loaded: list[str] = []                                              # a hand from --load, stepped with next/goto
     GameState(**base, hero_cards=hero)                                  # bad table options: fail now
     print(f"{len(base['players'])} players, {base['stakes']} ({base['site']}); p1 = small blind"
           + (" (heads-up: p1 = BIG blind)" if len(base["players"]) == 2 else "") + ". 'help' for commands.")
+    if getattr(a, "loaded", None):
+        L = a.loaded
+        loaded, hole = L["actions"], dict(L["holes"])
+        names = ", ".join(f"p{k + 1} = {x}" for k, x in enumerate(L["players"]))
+        print(f"loaded hand {a.hand} of {a.load} ({len(loaded)} actions; every player's cards set). "
+              + (names + ". " if names else "") + "'next' = one action, 'goto K' = first K actions, 'end' = all.")
     while True:
         try:
             tags = ([f"hero {hero}"] if hero else []) + [f"p{k} {c}" for k, c in sorted(hole.items())]
@@ -251,6 +279,14 @@ def cmd_play(a, P: Predictor) -> int:
                 print("\n".join(_table(P, base, acts, hole)))
             elif cmd[0] == "reset":
                 acts, hero, hole = [], None, {}
+            elif cmd[0] in ("next", "goto", "end"):
+                if not loaded:
+                    raise ValueError("no hand loaded (play --load FILE --hand N)")
+                if cmd[0] == "next" and acts != loaded[:len(acts)]:
+                    raise ValueError("the actions differ from the loaded hand: use 'goto K' to go back to it")
+                k = len(acts) + 1 if cmd[0] == "next" else len(loaded) if cmd[0] == "end" else int(cmd[1])
+                acts = loaded[:max(0, min(k, len(loaded)))]
+                print("  " + (", ".join(acts) or "(no actions)") + ("" if len(acts) < len(loaded) else "  [end of hand]"))
             elif cmd[0] == "undo":
                 acts = acts[:-1]
                 print("  " + (", ".join(acts) or "(no actions)"))
@@ -387,7 +423,9 @@ def main(argv=None) -> int:
     p.add_argument("--explain", action="store_true",
                    help="also show what-ifs: how the decision changes with cards, player types, stacks, bet, stakes")
     p.add_argument("--vs-hands", help="with --explain: other hands to compare, e.g. AsKd,7c2d")
-    sub.add_parser("play", parents=[common], help="interactive: build a hand step by step")
+    pl = sub.add_parser("play", parents=[common], help="interactive: build a hand step by step")
+    pl.add_argument("--load", help="a .phhs file (e.g. saved by practice / session) to step through")
+    pl.add_argument("--hand", type=int, default=1, help="with --load: which hand (1-based)")
     prac = argparse.ArgumentParser(add_help=False)
     prac.add_argument("--players", type=int, default=6, help="number of players (2-10)")
     prac.add_argument("--seat", type=int, default=1, help="your seat, 1..players (the button moves every hand)")
@@ -398,6 +436,9 @@ def main(argv=None) -> int:
     prac.add_argument("--styles", help="style per seat, seat 1 first ('?' = no history; your seat is ignored)")
     prac.add_argument("--seed", type=int, default=None, help="for repeatable deals")
     prac.add_argument("--device", default=None)
+    prac.add_argument("--save", help="hand history file (.phhs, every hand with all hole cards); default "
+                      "sessions/<date-time>-<mode>.phhs")
+    prac.add_argument("--no-save", action="store_true", help="do not save the hands")
     sub.add_parser("practice", parents=[prac], help="play one seat against the model; stacks reset every hand")
     sub.add_parser("session", parents=[prac], help="like practice, but stacks carry over and busted players rebuy")
     a = ap.parse_args(argv)
@@ -406,13 +447,28 @@ def main(argv=None) -> int:
         try:
             styles = _seat_styles(a, a.players) if (a.style or a.styles) else None
             P = Predictor(device=a.device)
+            if a.no_save:
+                save = None
+            else:
+                import datetime
+                stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+                save = a.save or f"sessions/{stamp}-{a.cmd}.phhs"
             return Practice(P, a.players, a.seat, a.site, a.stakes, a.stack, styles, carry=a.cmd == "session",
-                            seed=a.seed).run()
+                            seed=a.seed, save=save).run()
         except ValueError as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
     if a.cmd == "play" and a.mode == "argmax" and "--mode" not in (argv or sys.argv):
         a.mode = "sample"
+    if a.cmd == "play" and a.load:
+        try:
+            a.loaded = load_hand(a.load, a.hand)
+        except (ValueError, OSError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        L = a.loaded
+        a.players, a.stacks, a.bb, a.sb = len(L["stacks"]), L["stacks"], L["bb"], L["sb"]
+        a.site, a.stakes = L["site"] or a.site, L["stakes"] or a.stakes
     try:
         P = Predictor(device=a.device)
         return cmd_predict(a, P) if a.cmd == "predict" else cmd_play(a, P)
