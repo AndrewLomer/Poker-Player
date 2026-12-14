@@ -78,6 +78,20 @@ def test_play_prompt_names_the_player_to_act(monkeypatch, capsys):
     assert prompts[3] == "hand over > " and "error: nobody is to act" in capsys.readouterr().out
 
 
+@pytest.mark.skipif(not have_models, reason="trained models not present")
+def test_play_auto(monkeypatch, capsys):
+    """'auto pN' plays everyone else until pN is to act; 'auto' alone stops at the end of the street or hand."""
+    from poker_player.cli import main
+    lines = iter(["cards p6 AhAd", "argmax", "auto p6", "show", "auto", "auto p9", "quit"])
+    monkeypatch.setattr("builtins.input", lambda _: next(lines))
+    assert main(["play", "--reasons", "0"]) == 0
+    out = capsys.readouterr().out
+    assert "(stopped: p6 to act)" in out and "  p3 f, p4 f, p5 f\n" in out       # argmax: unknown hands fold
+    assert "p6 (BTN) raises to" in out and "[cards]" in out                         # AA raises with its cards
+    assert "hand over" in out or "street complete" in out
+    assert "usage: auto [pN ...]" in out
+
+
 def test_bad_options_fail_cleanly(capsys):
     from poker_player.cli import main
     with pytest.raises(SystemExit):

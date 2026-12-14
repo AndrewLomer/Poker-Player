@@ -12,6 +12,7 @@ Interactive (build a hand action by action; the model's view is shown after each
     > hero AhKd         cards of the player to act           > d db Ks8h4d  deal the flop
     > cards p5 Js9s     player 5's cards for the whole hand (used whenever p5 is to act)
     > a                 let the model act (sampled)           > undo / reset / show / help / quit
+    > auto p5           the model plays everyone else until p5 is to act (or the street / hand ends)
     The prompt names the player to act, e.g. "[3 actions] p6 (BTN) to act, stack 100, 3 to call >"; "f" alone = they fold.
 
 Reminder: players are in PHH order (small blind first, button last); heads-up p1 is the BIG blind. Amounts are
@@ -126,6 +127,7 @@ def _hands(text) -> list[str]:
 
 HELP = """  ?            predict for the player to act       a          let the model act (sampled) and add it
   pN f|cc|cbr X  add an action ('f', 'cc', 'cbr X' alone = the player to act)   d db Xx..  deal board cards
+  auto [pN ..]  the model acts for everyone until the street or hand ends, or a listed player is to act
   hero AhKd    hole cards of the player to act (this decision only; 'hero -' to clear)
   cards pN AhKd  player N's cards for the whole hand, used whenever N is to act ('cards pN -' clears,
                'cards' lists; 'reset' clears all); 'hero' overrides them for one decision
@@ -176,6 +178,25 @@ def _table(P: Predictor, base: dict, acts: list[str], hole: dict[int, str]) -> l
     board = "".join(str(c[0]) if isinstance(c, list) else str(c) for c in st.board_cards)
     rows.append(f"  pot {float(st.total_pot_amount):g}" + (f"  board {board}" if board else ""))
     return rows
+
+
+def _phh_action(d) -> str:
+    """A Decision as a PHH action of its player."""
+    if d.action in ("fold", "check", "call"):
+        return f"p{d.player} " + ("f" if d.action == "fold" else "cc")
+    if d.amount is None:
+        raise ValueError(f"p{d.player} goes all-in with an unknown stack: enter the amount yourself")
+    return f"p{d.player} cbr {d.amount:g}"
+
+
+def _describe(d) -> str:
+    """One line for an automatic action: who, what, and how likely the model made it."""
+    what = {"fold": "folds", "check": "checks", "call": f"calls {d.amount:g}" if d.amount else "calls",
+            "bet": f"bets {d.amount:g}" if d.amount is not None else "bets all-in",
+            "raise": f"raises to {d.amount:g}" if d.amount is not None else "raises all-in"}[d.action]
+    p = d.action_probs.get({"check": "call", "bet": "raise"}.get(d.action, d.action))
+    return f"  p{d.player} ({d.position}) {what}" + (f"  ({p:.0%})" if p is not None else "") \
+        + ("  [cards]" if d.used_cards else "")
 
 
 def _no_actor_note(st) -> str | None:
@@ -274,9 +295,26 @@ def cmd_play(a, P: Predictor) -> int:
                 d = P.predict(GameState(**base, actions=acts, hero_cards=cards), mode=mode, n_reasons=a.reasons)
                 print(format_decision(d, a.reasons > 0))
                 if cmd[0] == "a":
-                    act = {"fold": "f", "check": "cc", "call": "cc"}.get(d.action) or f"cbr {d.amount:g}"
-                    acts, hero = acts + [f"p{d.player} {act}"], None
-                    print(f"  added: p{d.player} {act}")
+                    act = _phh_action(d)
+                    acts, hero = acts + [act], None
+                    print(f"  added: {act}")
+            elif cmd[0] == "auto":
+                n = len(base["players"])
+                stop = set()
+                for t in cmd[1:]:
+                    if not (t.startswith("p") and t[1:].isdigit() and 1 <= int(t[1:]) <= n):
+                        raise ValueError(f"usage: auto [pN ...] (players to stop at, N = 1..{n})")
+                    stop.add(int(t[1:]))
+                for _ in range(500):                                    # a hand never needs this many
+                    who = _actor(P, base, acts)
+                    if who is None or who in stop:
+                        break
+                    d = P.predict(GameState(**base, actions=acts, hero_cards=hero or hole.get(who)), mode=mode,
+                                  n_reasons=0)
+                    acts, hero = acts + [_phh_action(d)], None
+                    print(_describe(d))
+                note = _no_actor_note(P._replay(GameState(**base, actions=acts), need_actor=False)[0])
+                print(f"  ({note})" if note else f"  (stopped: p{who} to act)")
             else:
                 if cmd[0] in ("f", "cc", "cbr"):                       # shorthand for the player to act
                     who = _actor(P, base, acts)
