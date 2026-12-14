@@ -42,6 +42,18 @@ def test_play_cards_stay_for_the_whole_hand(monkeypatch, capsys):
     assert "p5 Js9s" in out and "(no cards set)" in out
 
 
+@pytest.mark.skipif(not have_models, reason="trained models not present")
+def test_play_show_lists_stacks_and_pot(monkeypatch, capsys):
+    from poker_player.cli import main
+    lines = iter(["p3 cbr 30", "p4 f", "p1 cc", "p2 cbr 100", "p3 cbr 977", "p1 f", "p2 cc", "show", "quit"])
+    monkeypatch.setattr("builtins.input", lambda _: next(lines))
+    assert main(["play", "--players", "4", "--stacks", "1000,960,977,1000", "--bb", "10", "--reasons", "0"]) == 0
+    rows = [r.split() for r in capsys.readouterr().out.splitlines() if r.startswith(("  p", "  pot"))][-5:]
+    assert rows[1][:4] == ["p2", "BB", "stack", "0"] and "(all-in)" in rows[1]      # called 960 all-in
+    assert rows[2][:3] == ["p3", "stack", "17"]                                    # 17 uncalled chips back
+    assert rows[0][-1] == "(folded)" and rows[4] == ["pot", "1950"]
+
+
 def test_bad_options_fail_cleanly(capsys):
     from poker_player.cli import main
     with pytest.raises(SystemExit):

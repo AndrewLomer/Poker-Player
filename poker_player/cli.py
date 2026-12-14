@@ -129,7 +129,7 @@ HELP = """  ?            predict for the player to act       a          let the 
                'cards' lists; 'reset' clears all); 'hero' overrides them for one decision
   style pN NAME  player N plays a real-data style ('style pN -' = unknown; 'style' lists them)
   why [AsKd 7c2d]  what changes the decision (what-ifs; optional hands to compare)
-  undo         remove the last action                show       list actions        reset   new hand
+  show         actions, stacks, bets, pot            undo       remove the last action   reset   new hand
   argmax|sample  prediction mode                    help       this text           quit"""
 
 
@@ -137,6 +137,25 @@ def _actor(P: Predictor, base: dict, acts: list[str]) -> int | None:
     """1-based index of the player to act after `acts` (None: nobody)."""
     st = P._replay(GameState(**base, actions=acts), need_actor=False)[0]
     return None if st.actor_index is None else st.actor_index + 1
+
+
+def _table(P: Predictor, base: dict, acts: list[str], hole: dict[int, str]) -> list[str]:
+    """The table after `acts`: per player stack behind, chips in this street, folded / to act, known cards; the pot."""
+    st = P._replay(GameState(**base, actions=acts), need_actor=False)[0]
+    n = len(st.stacks)
+    pos = {0: "BB", 1: "BTN/SB"} if n == 2 else {0: "SB", 1: "BB", n - 1: "BTN"}
+    known = [p.get("stack") is not None for p in base["players"]]
+    rows = []
+    for i in range(n):
+        stack = f"{float(st.stacks[i]):g}" if known[i] else "?"
+        bet = f"  in {float(st.bets[i]):g}" if st.bets[i] else ""
+        tags = [t for t, on in [("folded", not st.statuses[i]), ("all-in", st.statuses[i] and known[i]
+                and st.stacks[i] == 0), ("to act", st.actor_index == i)] if on]
+        cards = f"  {hole[i + 1]}" if i + 1 in hole else ""
+        rows.append(f"  p{i + 1} {pos.get(i, ''):6} stack {stack:>8}{bet}{cards}" + (f"  ({', '.join(tags)})" if tags else ""))
+    board = "".join(str(c[0]) if isinstance(c, list) else str(c) for c in st.board_cards)
+    rows.append(f"  pot {float(st.total_pot_amount):g}" + (f"  board {board}" if board else ""))
+    return rows
 
 
 def _no_actor_note(st) -> str | None:
@@ -174,8 +193,9 @@ def cmd_play(a, P: Predictor) -> int:
                 return 0
             if cmd[0] == "help":
                 print(HELP)
-            elif cmd[0] == "show":
+            elif cmd[0] in ("show", "table"):
                 print("  " + (", ".join(acts) or "(no actions)"))
+                print("\n".join(_table(P, base, acts, hole)))
             elif cmd[0] == "reset":
                 acts, hero, hole = [], None, {}
             elif cmd[0] == "undo":
