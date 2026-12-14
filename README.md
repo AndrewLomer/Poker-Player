@@ -29,6 +29,11 @@ python -m poker_player.cli play     # interactive ('why' = what-ifs for the curr
 #   likely action instead of a random draw, for players with cards only ('a' / 'auto'; without cards the most
 #   likely action is nearly always a preflop fold, so those players still draw)
 python -m poker_player.cli predict ... --styles "?,loose-passive,?,?,?,?"   # players play real-data styles
+python -m poker_player.cli practice --players 6 --seat 4   # you play seat 4 vs the model; stacks reset each hand
+python -m poker_player.cli session --players 6 --seat 4    # same, stacks carry over, busted players rebuy
+#   your actions: f, c, b X / r X (TO X), allin; also hint, show, session, help, quit. Opponents play their own
+#   hidden cards, the board is dealt for you, showdowns are revealed, and each hand ends with a short review.
+#   Opponents: --style / --styles (seat 1 first), else a random mix of real styles revealed when you quit.
 ```
 
 Styles (from clusters of real players): tight-aggressive, tight-passive, loose-aggressive, loose-passive, maniac;
@@ -75,7 +80,7 @@ The rest of this README is the project's working notes (decisions, experiments, 
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 134 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 138 tests should pass (API tests skip without models/).
 - Lint: `ruff check .` (settings in ruff.toml; also in pre-commit and the GitHub run). No `ruff format`.
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
@@ -813,4 +818,13 @@ The rest of this README is the project's working notes (decisions, experiments, 
 - Play mode `cards pN AhKd` (2026-12-14, user request): a player's cards for the whole hand, used whenever that
   player is to act (`hero` stays one decision and overrides); clashes with other players' cards or the board are
   rejected; 'reset' clears them. Test: test_play_cards_stay_for_the_whole_hand.
+- Practice and session modes (2026-12-14, user request; poker_player/practice.py, CLI `practice` / `session`,
+  tests/test_practice.py). You take one seat; the others are model players on the simulator's Table (real shuffled
+  cards, card-model actions sampled with each player's own cards, board and showdown by pokerkit, button moves, stats
+  update after each hand, your own included). You see only your cards plus whatever is shown at showdown. `practice`
+  resets stacks to --stack bb every hand; `session` carries them over and a player with 0 chips rebuys for the
+  starting stack (counted; a player left with a few chips plays them). Opponents default to a random draw of the
+  real-data styles weighted by their share of 6-max hands, revealed at the end. After each hand: result per player
+  and a review of your decisions with the model's probabilities for the spot (`<- rare` when your action had < 10%).
+  sim.Table got a `hand_stacks()` hook and seats with no history (seat_profiles entry None).
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

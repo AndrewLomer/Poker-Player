@@ -226,6 +226,11 @@ class Table:
         """A new real-player profile takes seat k (first: the session in progress when the table starts)."""
         if self.seat_profiles is not None:
             j, u, length = self.seat_profiles[k], 1.0, 10 ** 9
+            if j is None:                                   # a seat with no history (e.g. the human in practice)
+                self.joined += 1
+                self.names[k] = f"t{self.tid}j{self.joined}"
+                self.profile[k], self.left[k] = -1, length
+                return
         else:
             j, u, length = self.profiles.draw(self.rng, first)
         self.joined += 1
@@ -246,11 +251,7 @@ class Table:
         seats = [(self.button + 1 + k) % n for k in range(n)]                    # PHH order: SB first, button last
         self.order = [self.names[k] for k in seats]
         self.order_profile = [self.profile[k] for k in seats]
-        if self.real_stacks:   # whole cents, at least one big blind
-            self.stacks = [max(round(self.profiles.stack_bb(j, self.rng) * self.bb, 2), self.bb)
-                           for j in self.order_profile]
-        else:
-            self.stacks = [self.stack] * n
+        self.stacks = self.hand_stacks()
         deck = [DECK[j] for j in self.rng.permutation(52)]
         self.holes = [deck[2 * k] + deck[2 * k + 1] for k in range(n)]
         self.deck = deck[2 * n:]
@@ -264,6 +265,12 @@ class Table:
             self.st.deal_hole(h)
         self._ops = len(self.st.operations)
         self.hand_no += 1
+
+    def hand_stacks(self) -> list[float]:
+        """Starting stacks of this hand, PHH order (subclasses can carry stacks over between hands)."""
+        if self.real_stacks:   # whole cents, at least one big blind
+            return [max(round(self.profiles.stack_bb(j, self.rng) * self.bb, 2), self.bb) for j in self.order_profile]
+        return [self.stack] * self.n
 
     def game_state(self, history: History):
         from poker_player.predict import GameState

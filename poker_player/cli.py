@@ -15,6 +15,10 @@ Interactive (build a hand action by action; the model's view is shown after each
     > auto p5           the model plays everyone else until p5 is to act (or the street / hand ends)
     The prompt names the player to act, e.g. "[3 actions] p6 (BTN) to act, stack 100, 3 to call >"; "f" alone = they fold.
 
+Practice (you play one seat, the model plays the rest with their own hidden cards; the board is dealt for you):
+    python -m poker_player.cli practice --players 6 --seat 4      # stacks reset every hand
+    python -m poker_player.cli session --players 6 --seat 4       # stacks carry over, busted players rebuy
+
 Reminder: players are in PHH order (small blind first, button last); heads-up p1 is the BIG blind. Amounts are
 chips; "cbr X" means bet/raise TO X on this street. For study and analysis, not live play.
 """
@@ -384,7 +388,29 @@ def main(argv=None) -> int:
                    help="also show what-ifs: how the decision changes with cards, player types, stacks, bet, stakes")
     p.add_argument("--vs-hands", help="with --explain: other hands to compare, e.g. AsKd,7c2d")
     sub.add_parser("play", parents=[common], help="interactive: build a hand step by step")
+    prac = argparse.ArgumentParser(add_help=False)
+    prac.add_argument("--players", type=int, default=6, help="number of players (2-10)")
+    prac.add_argument("--seat", type=int, default=1, help="your seat, 1..players (the button moves every hand)")
+    prac.add_argument("--stack", type=float, default=100.0, help="starting stack in big blinds (default 100)")
+    prac.add_argument("--site", default="PS", choices=SITES)
+    prac.add_argument("--stakes", default="100NLH", choices=STAKES, help="sets the blinds in dollars (100NLH = 0.5/1)")
+    prac.add_argument("--style", help=f"every opponent plays this style ({styles}); default: a random real mix")
+    prac.add_argument("--styles", help="style per seat, seat 1 first ('?' = no history; your seat is ignored)")
+    prac.add_argument("--seed", type=int, default=None, help="for repeatable deals")
+    prac.add_argument("--device", default=None)
+    sub.add_parser("practice", parents=[prac], help="play one seat against the model; stacks reset every hand")
+    sub.add_parser("session", parents=[prac], help="like practice, but stacks carry over and busted players rebuy")
     a = ap.parse_args(argv)
+    if a.cmd in ("practice", "session"):
+        from poker_player.practice import Practice
+        try:
+            styles = _seat_styles(a, a.players) if (a.style or a.styles) else None
+            P = Predictor(device=a.device)
+            return Practice(P, a.players, a.seat, a.site, a.stakes, a.stack, styles, carry=a.cmd == "session",
+                            seed=a.seed).run()
+        except ValueError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
     if a.cmd == "play" and a.mode == "argmax" and "--mode" not in (argv or sys.argv):
         a.mode = "sample"
     try:
