@@ -26,6 +26,22 @@ def test_play_session(monkeypatch, capsys):
     assert "card size head" in out and "added: p2 " in out
 
 
+@pytest.mark.skipif(not have_models, reason="trained models not present")
+def test_play_cards_stay_for_the_whole_hand(monkeypatch, capsys):
+    """'cards pN' keeps a player's cards across actions and streets; plain 'hero' is for one decision."""
+    from poker_player.cli import main
+    lines = iter(["cards p5 Js9s", "cards p4 Js2c", "cards p9 AhKd", "p3 f", "p4 cbr 3", "?", "p5 cc", "p6 f",
+                  "p1 f", "p2 f", "d db 9s8h2d", "d db 9h8c2s", "p4 cc", "?", "cards", "reset", "cards", "quit"])
+    monkeypatch.setattr("builtins.input", lambda _: next(lines))
+    assert main(["play", "--reasons", "0"]) == 0
+    out = capsys.readouterr().out
+    assert "Js already given to another player" in out and "usage: cards pN" in out
+    assert "error: 9s already in a player's cards" in out
+    preds = [b for b in out.split("\n") if b.startswith("p5 (")]
+    assert len(preds) == 2 and all("[uses hero cards]" in b for b in preds), preds
+    assert "p5 Js9s" in out and "(no cards set)" in out
+
+
 def test_bad_options_fail_cleanly(capsys):
     from poker_player.cli import main
     with pytest.raises(SystemExit):

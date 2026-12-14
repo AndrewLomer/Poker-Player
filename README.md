@@ -22,6 +22,7 @@ pre-commit install   # once: lint (ruff) and the no-data guard run on every comm
 python -m poker_player.cli predict --players 6 --stakes 100NLH --actions "p3 f, p4 f, p5 cbr 3" --hero AhKd
 python -m poker_player.cli predict ... --explain --vs-hands AsKd,7c2d   # what changes the decision (what-ifs)
 python -m poker_player.cli play     # interactive ('why' = what-ifs for the current spot)
+#   in play: 'cards p5 Js9s' keeps p5's cards for the whole hand; 'hero AhKd' = the next decision only
 python -m poker_player.cli predict ... --styles "?,loose-passive,?,?,?,?"   # players play real-data styles
 ```
 
@@ -69,7 +70,7 @@ The rest of this README is the project's working notes (decisions, experiments, 
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 130 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 131 tests should pass (API tests skip without models/).
 - Lint: `ruff check .` (settings in ruff.toml; also in pre-commit and the GitHub run). No `ruff format`.
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
@@ -804,4 +805,7 @@ The rest of this README is the project's working notes (decisions, experiments, 
   imports, quoted annotations), dead locals, loop variables bound in closures (all were called in the same iteration,
   so no behaviour change), `fut` / `V` scoping in train_traj / train_policy (false positives, made explicit). One real
   bug, found by running every script's --help: build_profiles.py --help crashed on an unescaped % (fixed).
+- Play mode `cards pN AhKd` (2026-12-14, user request): a player's cards for the whole hand, used whenever that
+  player is to act (`hero` stays one decision and overrides); clashes with other players' cards or the board are
+  rejected; 'reset' clears them. Test: test_play_cards_stay_for_the_whole_hand.
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

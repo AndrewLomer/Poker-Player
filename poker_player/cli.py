@@ -10,6 +10,7 @@ Interactive (build a hand action by action; the model's view is shown after each
     python -m poker_player.cli play --players 6 --stack 100 --stakes 100NLH
     > ?                 predict for the player to act        > p3 cbr 3   add an action
     > hero AhKd         cards of the player to act           > d db Ks8h4d  deal the flop
+    > cards p5 Js9s     player 5's cards for the whole hand (used whenever p5 is to act)
     > a                 let the model act (sampled)           > undo / reset / show / help / quit
 
 Reminder: players are in PHH order (small blind first, button last); heads-up p1 is the BIG blind. Amounts are
@@ -123,11 +124,19 @@ def _hands(text) -> list[str]:
 
 HELP = """  ?            predict for the player to act       a          let the model act (sampled) and add it
   pN f|cc|cbr X  add an action                       d db Xx..  deal board cards
-  hero AhKd    hole cards of the player to act (cleared after each action; 'hero -' to clear)
+  hero AhKd    hole cards of the player to act (this decision only; 'hero -' to clear)
+  cards pN AhKd  player N's cards for the whole hand, used whenever N is to act ('cards pN -' clears,
+               'cards' lists; 'reset' clears all); 'hero' overrides them for one decision
   style pN NAME  player N plays a real-data style ('style pN -' = unknown; 'style' lists them)
   why [AsKd 7c2d]  what changes the decision (what-ifs; optional hands to compare)
   undo         remove the last action                show       list actions        reset   new hand
   argmax|sample  prediction mode                    help       this text           quit"""
+
+
+def _actor(P: Predictor, base: dict, acts: list[str]) -> int | None:
+    """1-based index of the player to act after `acts` (None: nobody)."""
+    st = P._replay(GameState(**base, actions=acts), need_actor=False)[0]
+    return None if st.actor_index is None else st.actor_index + 1
 
 
 def _no_actor_note(st) -> str | None:
@@ -146,12 +155,14 @@ def _no_actor_note(st) -> str | None:
 
 def cmd_play(a, P: Predictor) -> int:
     base, acts, hero, mode = _base(a), [], a.hero, a.mode
+    hole: dict[int, str] = {}                                           # cards pN: kept for the whole hand
     GameState(**base, hero_cards=hero)                                  # bad table options: fail now
     print(f"{len(base['players'])} players, {base['stakes']} ({base['site']}); p1 = small blind"
           + (" (heads-up: p1 = BIG blind)" if len(base["players"]) == 2 else "") + ". 'help' for commands.")
     while True:
         try:
-            line = input(f"[{len(acts)} actions{', hero ' + hero if hero else ''}] > ").strip()
+            tags = ([f"hero {hero}"] if hero else []) + [f"p{k} {c}" for k, c in sorted(hole.items())]
+            line = input(f"[{len(acts)} actions{', ' + ', '.join(tags) if tags else ''}] > ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
@@ -166,7 +177,7 @@ def cmd_play(a, P: Predictor) -> int:
             elif cmd[0] == "show":
                 print("  " + (", ".join(acts) or "(no actions)"))
             elif cmd[0] == "reset":
-                acts, hero = [], None
+                acts, hero, hole = [], None, {}
             elif cmd[0] == "undo":
                 acts = acts[:-1]
                 print("  " + (", ".join(acts) or "(no actions)"))
@@ -176,6 +187,24 @@ def cmd_play(a, P: Predictor) -> int:
                 h = None if len(cmd) < 2 or cmd[1] == "-" else cmd[1]
                 GameState(**base, actions=acts, hero_cards=h)           # validate first
                 hero = h
+            elif cmd[0] == "cards":
+                n = len(base["players"])
+                if len(cmd) == 1:
+                    print("  " + (", ".join(f"p{k} {c}" for k, c in sorted(hole.items())) or "(no cards set)"))
+                    continue
+                if len(cmd) != 3 or not cmd[1].startswith("p") or not cmd[1][1:].isdigit() \
+                        or not 1 <= int(cmd[1][1:]) <= n:
+                    raise ValueError(f"usage: cards pN AhKd (or -), N = 1..{n}")
+                k = int(cmd[1][1:])
+                if cmd[2] == "-":
+                    hole.pop(k, None)
+                    continue
+                GameState(**base, actions=acts, hero_cards=cmd[2])     # card format, not on the board
+                taken = {c[i:i + 2] for j, c in hole.items() if j != k for i in (0, 2)}
+                clash = [cmd[2][i:i + 2] for i in (0, 2) if cmd[2][i:i + 2] in taken]
+                if clash:
+                    raise ValueError(f"{', '.join(clash)} already given to another player")
+                hole[k] = cmd[2]
             elif cmd[0] == "style":
                 if len(cmd) == 1:
                     print("  styles: " + ", ".join(style_names()))
@@ -195,18 +224,25 @@ def cmd_play(a, P: Predictor) -> int:
                 base = dict(base, players=players)
                 print(f"  p{k + 1}: {name if name != '-' else 'unknown player'}")
             elif cmd[0] == "why":
-                st = GameState(**base, actions=acts, hero_cards=hero)
+                st = GameState(**base, actions=acts, hero_cards=hero or hole.get(_actor(P, base, acts)))
                 for h in cmd[1:]:
                     GameState(**base, actions=acts, hero_cards=h)       # validate the comparison hands
                 print(format_explain(explain(P, st, vs_hands=cmd[1:])))
             elif cmd[0] in ("?", "a"):
-                d = P.predict(GameState(**base, actions=acts, hero_cards=hero), mode=mode, n_reasons=a.reasons)
+                cards = hero or hole.get(_actor(P, base, acts))
+                d = P.predict(GameState(**base, actions=acts, hero_cards=cards), mode=mode, n_reasons=a.reasons)
                 print(format_decision(d, a.reasons > 0))
                 if cmd[0] == "a":
                     act = {"fold": "f", "check": "cc", "call": "cc"}.get(d.action) or f"cbr {d.amount:g}"
                     acts, hero = acts + [f"p{d.player} {act}"], None
                     print(f"  added: p{d.player} {act}")
             else:
+                if line.startswith("d db"):
+                    dealt = line.split()[-1]
+                    held = {dealt[i:i + 2] for i in range(0, len(dealt), 2)} & {
+                        c[i:i + 2] for c in hole.values() for i in (0, 2)}
+                    if held:
+                        raise ValueError(f"{', '.join(sorted(held))} already in a player's cards ('cards' lists them)")
                 new = acts + [line]
                 st = P._replay(GameState(**base, actions=new), need_actor=False)[0]   # legality check
                 acts, hero = new, None if not line.startswith("d ") else hero
