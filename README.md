@@ -36,6 +36,7 @@ python -m poker_player.cli session --players 6 --seat 4    # same, stacks carry 
 #   Opponents: --style / --styles (seat 1 first), else a random mix of real styles revealed when you quit.
 #   Hands are saved to sessions/<date-time>-<mode>.phhs (--save FILE, --no-save); on quit: your stats and closest style.
 python -m poker_player.cli play --load sessions/X.phhs --hand 3   # step through a saved hand: next, goto K, end
+python -m poker_player.cli stats    # all saved sessions: results, your stats, by position, spots you were often rare
 ```
 
 Styles (from clusters of real players): tight-aggressive, tight-passive, loose-aggressive, loose-passive, maniac;
@@ -82,7 +83,7 @@ The rest of this README is the project's working notes (decisions, experiments, 
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 139 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 141 tests should pass (API tests skip without models/).
 - Lint: `ruff check .` (settings in ruff.toml; also in pre-commit and the GitHub run). No `ruff format`.
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
@@ -836,4 +837,13 @@ The rest of this README is the project's working notes (decisions, experiments, 
   (gitignored sessions/) with all hole cards and players named You / Seat N; each replays in pokerkit to its
   finishing stacks. `play --load FILE --hand N` loads one with every player's cards set; next / goto K / end step
   through it, and ?, why, auto work at any point.
+- Stack options and long-run stats (2026-12-14, user request). `--stack 1000,960,...` (a list) is read as --stacks
+  instead of failing; play / predict print a note when a stack is over 250 bb (real stacks: mostly 20-250 bb, the
+  model extrapolates beyond), reminding that stacks are chips with --bb as the unit; practice --stack refuses a
+  list (one starting stack in bb). `cli stats [files]` (default sessions/*.phhs; practice.session_stats) reads saved
+  hands and the per-decision review each session now writes next to them (<file>.review.jsonl: street, position,
+  to call, your action, the model's probabilities): total and per-file results in bb and bb/100 (with a luck warning
+  under 1,000 hands), your VPIP / PFR / 3-bet / limp / c-bet / fold to 3-bet / AF over all hands, closest real
+  style, results by position, and the street x facing-a-bet x action groups where you most often took an action
+  typical players take < 10% of the time. Sessions saved before this have no review file (stats still work).
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

@@ -103,3 +103,37 @@ def test_saved_hands_replay_and_load_into_play(P, tmp_path, monkeypatch, capsys)
     n_act = len([a for a in hands[1].actions if not a.startswith("d dh") and " sm" not in a])
     assert f"({n_act} actions; every player's cards set)" in o and "[end of hand]" in o
     assert main(["play", "--load", str(save), "--hand", "9"]) == 2
+
+
+def test_stats_over_saved_sessions(P, tmp_path, capsys):
+    """`cli stats` over saved files: results, your stats, by position, and spots where you were often rare."""
+    from poker_player.cli import main
+    from poker_player.practice import Practice, review_path
+    for seed in (1, 2):
+        ans = iter(["c"] * 200)
+        pr = Practice(P, 6, 3, seed=seed, inp=lambda _, a=ans: next(a), out=lambda _: None, save=tmp_path / f"{seed}.phhs")
+        for _ in range(8):
+            assert pr.play_hand()
+        assert review_path(tmp_path / f"{seed}.phhs").exists()
+    assert main(["stats", str(tmp_path / "1.phhs"), str(tmp_path / "2.phhs"), "--min-spot", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "2 file(s), 16 hands" in out and "mostly luck" in out and "PFR 0%" in out     # you only ever called
+    assert "closest real style: " in out and out.index("    SB ") < out.index("    BB ") < out.index("    BTN ")
+    assert "decisions vs typical players" in out
+    assert main(["stats", str(tmp_path / "missing.phhs")]) == 2
+
+
+def test_stack_options(monkeypatch, capsys):
+    """--stack with a list is read as --stacks; deep stacks get a note; practice refuses a list."""
+    from poker_player.cli import main
+    lines = iter(["show", "quit"])
+    monkeypatch.setattr("builtins.input", lambda _: next(lines))
+    assert main(["play", "--players", "4", "--stack", "1000,960,977,1000"]) == 0
+    cap = capsys.readouterr()
+    assert "stack      959  in 1" in cap.out and "real stacks in the data are mostly 20-250 bb" in cap.err
+    lines = iter(["quit"])
+    assert main(["play", "--players", "4", "--stack", "1000,960,977,1000", "--bb", "10"]) == 0
+    assert "note:" not in capsys.readouterr().err                                     # 100 bb deep: no note
+    with pytest.raises(SystemExit):
+        main(["practice", "--stack", "100,200"])
+    assert "one starting stack for everyone" in capsys.readouterr().err

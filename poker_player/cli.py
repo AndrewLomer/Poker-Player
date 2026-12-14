@@ -18,6 +18,7 @@ Interactive (build a hand action by action; the model's view is shown after each
 Practice (you play one seat, the model plays the rest with their own hidden cards; the board is dealt for you):
     python -m poker_player.cli practice --players 6 --seat 4      # stacks reset every hand
     python -m poker_player.cli session --players 6 --seat 4       # stacks carry over, busted players rebuy
+    python -m poker_player.cli stats                               # long-run results and leaks over sessions/
 
 Reminder: players are in PHH order (small blind first, button last); heads-up p1 is the BIG blind. Amounts are
 chips; "cbr X" means bet/raise TO X on this street. For study and analysis, not live play.
@@ -42,7 +43,37 @@ BAR = 30
 
 
 def _stack(v: str) -> float | None:
-    return None if v.strip() == "?" else float(v)
+    try:
+        return None if v.strip() == "?" else float(v)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a stack: {v!r} (a number, or '?' on iPoker)") from None
+
+
+def _stack_arg(v: str):
+    """--stack: one stack for everyone; a comma list is taken as --stacks (a common slip)."""
+    return [_stack(x) for x in v.split(",")] if "," in v else _stack(v)
+
+
+def _one_stack_bb(v: str) -> float:
+    if "," in v:
+        raise argparse.ArgumentTypeError("practice / session use one starting stack for everyone (in bb), e.g. 100")
+    try:
+        return float(v)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {v!r}") from None
+
+
+DATA_MAX_BB = 250       # real starting stacks: PS 100NL 6-max p5 / p50 / p95 = 20 / 101 / 220 bb
+
+
+def _depth_note(stacks_bb: list[float]) -> str | None:
+    """A warning when stacks are deeper than nearly all of the 2009 data (the model extrapolates there)."""
+    deep = [v for v in stacks_bb if v is not None and v > DATA_MAX_BB]
+    if not deep:
+        return None
+    return (f"note: stacks up to {max(deep):g} bb; real stacks in the data are mostly 20-250 bb (95% under ~220 bb), "
+            "so predictions this deep are extrapolations. Stacks are in chips with --bb as the unit "
+            "(e.g. --bb 10 makes 1000 chips 100 bb).")
 
 
 def _bar(p: float) -> str:
@@ -396,7 +427,8 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--players", type=int, default=6, help="number of players (2-10)")
-    common.add_argument("--stack", type=_stack, default=100.0, help="everyone's stack in chips ('?' = unknown, IPN only)")
+    common.add_argument("--stack", type=_stack_arg, default=100.0,
+                        help="everyone's stack in chips ('?' = unknown, IPN only); a comma list = --stacks")
     common.add_argument("--stacks", type=lambda s: [_stack(x) for x in s.split(",")],
                         help="per-player stacks, p1 first ('?' = unknown, IPN only)")
     common.add_argument("--bb", type=float, default=1.0, help="big blind (chips)")
@@ -429,7 +461,7 @@ def main(argv=None) -> int:
     prac = argparse.ArgumentParser(add_help=False)
     prac.add_argument("--players", type=int, default=6, help="number of players (2-10)")
     prac.add_argument("--seat", type=int, default=1, help="your seat, 1..players (the button moves every hand)")
-    prac.add_argument("--stack", type=float, default=100.0, help="starting stack in big blinds (default 100)")
+    prac.add_argument("--stack", type=_one_stack_bb, default=100.0, help="starting stack in big blinds (default 100)")
     prac.add_argument("--site", default="PS", choices=SITES)
     prac.add_argument("--stakes", default="100NLH", choices=STAKES, help="sets the blinds in dollars (100NLH = 0.5/1)")
     prac.add_argument("--style", help=f"every opponent plays this style ({styles}); default: a random real mix")
@@ -441,7 +473,36 @@ def main(argv=None) -> int:
     prac.add_argument("--no-save", action="store_true", help="do not save the hands")
     sub.add_parser("practice", parents=[prac], help="play one seat against the model; stacks reset every hand")
     sub.add_parser("session", parents=[prac], help="like practice, but stacks carry over and busted players rebuy")
+    st = sub.add_parser("stats", help="your long-run results, stats and leaks over saved practice / session files")
+    st.add_argument("files", nargs="*", help="saved .phhs files (default: every file in sessions/)")
+    st.add_argument("--min-spot", type=int, default=3, help="decisions of a kind needed to list it as a leak")
     a = ap.parse_args(argv)
+    if a.cmd == "stats":
+        import glob
+
+        from poker_player.practice import session_stats
+        files = a.files or sorted(glob.glob("sessions/*.phhs"))
+        if not files:
+            print("no saved sessions in sessions/ (python -m poker_player.cli practice saves there)", file=sys.stderr)
+            return 2
+        try:
+            print("\n".join(session_stats(files, a.min_spot)))
+        except OSError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        return 0
+    if a.cmd in ("predict", "play") and isinstance(a.stack, list):
+        if a.stacks:
+            ap.error("give either --stack with a list or --stacks, not both")
+        a.stacks, a.stack = a.stack, 100.0
+    if a.cmd in ("practice", "session"):
+        note = _depth_note([a.stack])
+    elif a.cmd in ("predict", "play") and not getattr(a, "load", None):
+        note = _depth_note([v / a.bb for v in (a.stacks or [a.stack] * a.players) if v is not None])
+    else:
+        note = None
+    if note:
+        print(note, file=sys.stderr)
     if a.cmd in ("practice", "session"):
         from poker_player.practice import Practice
         try:

@@ -32,6 +32,14 @@ from poker_player.replay import position_labels
 from poker_player.sim import STAT_ROW_COLS, History, Profiles, Table, _fmt, hand_rows, phh
 from poker_player.styles import classify
 
+RARE = 0.10            # an action typical players took less often than this is marked rare
+
+
+def review_path(save: Path) -> Path:
+    """Where a session's per-decision review is kept, next to its .phhs."""
+    return Path(save).with_suffix(".review.jsonl")
+
+
 HELP = """  f / fold          fold                          c / check / call   check or call
   b X / r X / cbr X  bet or raise TO X             allin              all-in (or call if raising is not allowed)
   hint              what a typical player would do with your hand (model probabilities)
@@ -326,13 +334,20 @@ class Practice:
         self.out("  result: " + ", ".join(res))
         if mine:
             self.out("  review (what typical players did in your spots):")
+            review = []
             for ref, d in mine:
                 key = {"f": "fold", "cc": "call" if "call" in ref.action_probs else "check",
                        "cbr": "raise" if "raise" in ref.action_probs else "bet"}[d.act]
                 probs = "  ".join(f"{k} {v:.0%}" for k, v in ref.action_probs.items())
                 p = ref.action_probs.get(key, 0.0)
-                flag = "  <- rare" if p < 0.10 else ""
+                flag = "  <- rare" if p < RARE else ""
                 self.out(f"    {ref.street:8} you {key:5} | {probs}{flag}")
+                review.append({"hand": self.hands, "street": ref.street, "position": ref.position,
+                               "to_call": ref.to_call, "action": key,
+                               "probs": {k: round(v, 4) for k, v in ref.action_probs.items()}})
+            if self.save is not None:                    # read by `cli stats` (leaks across sessions)
+                with open(review_path(self.save), "a") as f:
+                    f.writelines(json.dumps(r) + "\n" for r in review)
 
     def run(self) -> int:
         mode = "session: stacks carry over, busted players rebuy" if self.carry else "practice: stacks reset each hand"
@@ -356,3 +371,83 @@ class Practice:
         self.out("Session over:")
         self.summary(final=True)
         return 0
+
+
+# ---------------------------------------------------------------------- stats over saved sessions
+def session_stats(paths: list[str | Path], min_spot: int = 3) -> list[str]:
+    """Your long-run numbers from saved practice / session files (.phhs, plus the .review.jsonl written next to
+    them): results, VPIP / PFR / ... over all hands, results by position, and the spots where you most often did
+    what typical players rarely do (by street x facing a bet or not x your action)."""
+    from pokerkit import HandHistory
+
+    from poker_player.features import hand_events
+
+    paths = sorted({Path(p) for p in paths})
+    rows, per_file, hands = [], [], []
+    for path in paths:
+        with open(path, "rb") as f:
+            hs = [h for h in HandHistory.load_all(f) if "You" in (h.players or [])]
+        net_bb = 0.0
+        for k, h in enumerate(hs):
+            n = len(h.players)
+            me = h.players.index("You")
+            bb = float(h.blinds_or_straddles[1])
+            acts = [a.split("#")[0].strip() for a in h.actions]
+            holes = [a.split()[3] for a in acts if a.startswith("d dh")]
+            rec = {"players": list(h.players), "holes": holes, "actions": [a for a in acts if not a.startswith("d dh")],
+                   "stacks": [float(v) for v in h.starting_stacks], "sb": float(h.blinds_or_straddles[0]), "bb": bb,
+                   "hand_id": f"{path.name}#{k}", "table": 0, "hand_no": k}
+            rows += hand_rows(rec, "PS", "100NLH")
+            net = (float(h.finishing_stacks[me]) - float(h.starting_stacks[me])) / bb
+            net_bb += net
+            hands.append({"position": _labels(n)[me], "net_bb": net, "players": n})
+        per_file.append((path.name, len(hs), net_bb))
+    if not hands:
+        return ["  no saved hands found (practice / session save to sessions/ by default)"]
+    H = pd.DataFrame(hands)
+    total, nh = H["net_bb"].sum(), len(H)
+    L = [f"  {len(paths)} file(s), {nh} hands: you {total:+.1f} bb ({total / nh * 100:+.1f} bb/100)"
+         + ("" if nh >= 1000 else f"; with {nh} hands bb/100 is mostly luck (it settles after thousands of hands)")]
+    for name, k, v in per_file:
+        L.append(f"    {name}: {k} hands, {v:+.1f} bb")
+    D = pd.DataFrame(rows)
+    E = hand_events(D.assign(hand_idx=pd.factorize(D["hand_id"])[0])[STAT_ROW_COLS + ["hand_idx"]]) if len(D) else None
+    if E is not None and (E["player"] == "You").any():
+        c = E[E["player"] == "You"][EVENT_COLS].sum()
+        c["hands"] = nh                                   # every hand was dealt to you (walks have no decision)
+        rate = lambda m, o: f"{c[m] / c[o]:.0%}" if c[o] else "-"            # noqa: E731
+        af = f"{c['agg'] / c['calls']:.1f}" if c["calls"] else "-"
+        L.append(f"  your play: VPIP {rate('vpip', 'hands')}, PFR {rate('pfr', 'hands')}, 3-bet {rate('tb', 'tb_opp')}"
+                 f", limp {rate('limp', 'limp_opp')}, c-bet {rate('cb', 'cb_opp')}, fold to 3-bet {rate('f3b', 'f3b_opp')}"
+                 f", AF {af}")
+        mean = dict(zip(["vpip", "pfr", "limp", "threebet", "af"],
+                        json.loads((Path(__file__).parent / "styles.json").read_text())["scale"]["mean"]))
+        mean["af"] = float(np.exp(mean["af"]))              # the scale holds log AF
+        st = {s: (c[m] / c[o] if c[o] else mean.get(s, 0.0)) for s, (m, o, _) in STAT_DEF.items()}
+        L.append(f"  closest real style: {classify(st)}" + ("" if nh >= 200 else f" (from {nh} hands: a rough read; "
+                 "stats with no chance yet count as average)"))
+    L.append("  by position:   hands     bb   bb/100")
+    from poker_player.features import POSITIONS
+    order = {p: k for k, p in enumerate(POSITIONS)}
+    for pos, g in sorted(H.groupby("position"), key=lambda kv: order.get(kv[0], 99)):
+        L.append(f"    {pos:10} {len(g):7d} {g['net_bb'].sum():+7.1f} {g['net_bb'].mean() * 100:+8.1f}")
+    reviews = [r for p in paths if review_path(p).exists() for r in map(json.loads, open(review_path(p)))]
+    if not reviews:
+        L.append("  no review data (files saved before this was added): leaks need new sessions")
+        return L
+    R = pd.DataFrame(reviews)
+    R["facing"] = np.where(R["to_call"] > 0, "facing a bet", "not facing a bet")
+    R["p"] = [r["probs"].get(r["action"], 0.0) for r in reviews]
+    R["rare"] = R["p"] < RARE
+    L.append(f"  your decisions vs typical players: {len(R)} decisions, {R['rare'].mean():.0%} were rare (< {RARE:.0%})")
+    g = (R.groupby(["street", "facing", "action"], sort=False)
+         .agg(n=("p", "size"), rare=("rare", "sum"), typical=("p", "mean")).reset_index())
+    g = g[(g["n"] >= min_spot) & (g["rare"] > 0)].sort_values(["rare", "typical"], ascending=[False, True])
+    if g.empty:
+        L.append(f"  no spot where you were often rare (needs {min_spot}+ decisions of a kind)")
+    else:
+        L.append("  spots where you most often did what typical players rarely do:")
+        for r in g.head(5).itertuples():
+            L.append(f"    {r.street}, {r.facing}: you {r.action} {r.n} times, {r.rare} of them rare; typical players "
+                     f"{r.action} {r.typical:.0%} of the time there on average")
+    return L
