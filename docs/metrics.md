@@ -117,7 +117,7 @@ subset of the player's real hands (`Profiles.history`), which moved the PS 100NL
 - **Heads-up blind order:** correct on real data (`scripts/check_headsup.py`).
 - **Simulated hands are complete:** every hand is zero-sum and replays in pokerkit to the same chips
   (`tests/test_sim.py`).
-- **Test suite:** 143 tests pass (`pytest`).
+- **Test suite:** 144 tests pass (`pytest`).
 
 ## Not measured yet
 

@@ -79,6 +79,24 @@
   #over { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.55); }
   #over .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 22px; max-width: 760px;
     font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; }
+  header .gear { padding: 4px 10px; font-size: 13px; font-weight: 500; }
+  .seat .sty { color: var(--muted); font-size: 11px; }
+  #settings { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.6); z-index: 20; }
+  #settings .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; width: min(720px, 96vw);
+    max-height: 92vh; overflow-y: auto; }
+  #settings h2 { margin: 0 0 4px; font-size: 16px; }
+  #settings .sub { color: var(--muted); font-size: 12.5px; margin-bottom: 12px; }
+  #settings fieldset { border: 1px solid var(--line); border-radius: 10px; margin: 0 0 12px; padding: 8px 12px 10px; }
+  #settings legend { color: var(--muted); font-size: 12px; padding: 0 4px; }
+  #settings .row { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+  #settings label { display: flex; gap: 6px; align-items: center; font-size: 13px; }
+  #settings select, #settings input[type=number] { background: #0f141a; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 6px; font: inherit; }
+  #settings table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  #settings td { padding: 3px 6px; } #settings td:first-child { width: 70px; color: var(--muted); }
+  #settings .warn { color: var(--warn); font-size: 12.5px; min-height: 18px; margin: 4px 0; }
+  #settings .err { color: var(--bad); font-size: 12.5px; min-height: 18px; }
+  #settings .btns { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  #settings .note { color: var(--muted); font-size: 12px; }
   kbd { background: #263241; border: 1px solid #3a4858; border-radius: 4px; padding: 0 5px; font-size: 11px; }
 </style>
 </head>
@@ -89,6 +107,7 @@
     <span class="meta" id="meta"></span>
     <span class="meta" id="handno"></span>
     <span class="net" id="net"></span>
+    <button class="small gear" id="gear" title="Table settings: styles, stacks, players, stakes">⚙ Table settings</button>
     <a class="revlink" href="/review" target="_blank" rel="noopener" title="Stats and hand replays of saved sessions (new tab)">Stats &amp; replays ↗</a>
   </header>
   <div id="tablewrap">
@@ -102,10 +121,11 @@
   <div id="controls"></div>
   <aside><h3>Hand log &amp; review</h3><div id="log"></div></aside>
 </div>
+<div id="settings"><div class="panel" id="spanel"></div></div>
 <script>
 "use strict";
 const SUIT = { s: "♠", h: "♥", d: "♦", c: "♣" };
-let since = 0, phase = "busy", T = null, hintOn = false, raiseVal = null, lastKey = "";
+let since = 0, phase = "busy", T = null, hintOn = false, raiseVal = null, lastKey = "", lastSummary = "", GEN = 0, NEWOK = true;
 
 const $ = (id) => document.getElementById(id);
 const fmt = (v) => (Math.round(v * 100) / 100).toString();
@@ -138,7 +158,9 @@ function renderTable() {
     else if (t.in_hand && !s.folded) { cards.append(cardEl(null, true), cardEl(null, true)); }
     const box = el("div", "box");
     const nm = el("div"); nm.append(el("span", "name", s.you ? "You" : `Seat ${s.seat}`), el("span", "posn", s.position));
-    box.append(nm, el("div", "stack", fmt(s.stack)));
+    box.append(nm);
+    if (s.style) box.append(el("div", "sty", s.style === "?" ? "style hidden" : s.style));
+    box.append(el("div", "stack", fmt(s.stack)));
     d.append(cards, box);
     table.append(d);
     if (s.bet > 0) {
@@ -159,7 +181,7 @@ function renderTable() {
 
 function send(cmd) {
   fetch("/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cmd }) })
-    .then(() => { hintOn = false; raiseVal = null; phase = "busy"; renderControls(); setTimeout(poll, 60); });
+    .then(() => { hintOn = false; raiseVal = null; phase = "busy"; renderControls(); schedule(60); });
 }
 
 function roundBet(v, bb) {
@@ -215,7 +237,7 @@ function renderControls() {
     box.append(nx, ss, el("div", "spacer"));
     hint.style.display = "none";
   } else if (phase === "over") {
-    box.append(el("span", "status", "Session over. Close this tab; stop the server with Ctrl-C in the terminal."));
+    box.append(el("span", "status", "Session over. Start a new table with ⚙ Table settings, or stop the server with Ctrl-C in the terminal."));
     hint.style.display = "none";
   } else {
     box.append(el("span", "status", "…"));
@@ -259,22 +281,36 @@ function addLog(lines) {
   });
   if (atEnd) log.scrollTop = log.scrollHeight;
   const i = lines.lastIndexOf("Session over:");
-  if (i >= 0) { $("overtext").textContent = lines.slice(i).join("\n"); $("over").style.display = "flex"; }
+  if (i >= 0) lastSummary = lines.slice(i).filter((l) => !/^=== New table|^Hand \d|^$/.test(l)).join("\n");
+}
+function showOver() {
+  const o = $("over");
+  if (phase !== "over") { o.style.display = "none"; return; }
+  const t = $("overtext"); t.innerHTML = ""; t.append(document.createTextNode(lastSummary || "Session over."));
+  if (NEWOK) { const d = el("div"); d.style.marginTop = "12px"; const b = el("button", "call", "New table…"); b.onclick = openSettings; d.append(b); t.append(d); }
+  o.style.display = "flex";
 }
 
+// one polling loop: schedule() moves the next poll earlier; a poll already in flight schedules the next itself
+let timer = null, inflight = false;
+function schedule(ms) { clearTimeout(timer); timer = setTimeout(poll, ms); }
 function poll() {
+  if (inflight) return;
+  inflight = true;
   fetch("/state?since=" + since).then((r) => r.ok ? r.json() : null).then((s) => {
+    inflight = false;
     if (s) {
       since = s.next; addLog(s.log);
-      const key = JSON.stringify([s.phase, s.table.pending, s.table.seats, s.table.board, s.table.pot]);
-      if (key !== lastKey) { phase = s.phase; T = s.table; lastKey = key; renderTable(); renderControls(); }
+      if (s.gen !== GEN) { GEN = s.gen; lastSummary = ""; }
+      const key = JSON.stringify([s.phase, s.gen, s.table.pending, s.table.seats, s.table.board, s.table.pot]);
+      if (key !== lastKey) { phase = s.phase; T = s.table; lastKey = key; renderTable(); renderControls(); showOver(); }
     }
-    setTimeout(poll, phase === "busy" ? 200 : 500);
-  }).catch(() => setTimeout(poll, 1500));
+    schedule(phase === "busy" ? 200 : 500);
+  }).catch(() => { inflight = false; schedule(1500); });
 }
 
 document.addEventListener("keydown", (e) => {
-  if (e.target.tagName === "INPUT") return;
+  if (["INPUT", "SELECT"].includes(e.target.tagName) || $("settings").style.display === "flex") return;
   const k = e.key.toLowerCase();
   if (phase === "between" && (k === "enter" || k === "n")) send("");
   if (phase !== "action" || !T || !T.pending) return;
@@ -285,7 +321,99 @@ document.addEventListener("keydown", (e) => {
   else if (k === "a" && p.can_raise) send("allin");
   else if (k === "h") { hintOn = !hintOn; renderControls(); }
 });
+// ------------------------------------------------------------------ table settings
+// Same table, from the next hand: seat styles, stacks, delay. Players / your seat / site / stakes / mode: a new table
+// (this session ends with its summary and is saved; the new one gets its own file).
+let S = null, OPT = null, CUR = null;
+const STYLE_LABEL = { random: "random (hidden until the end)", none: "no history (unknown player)" };
+$("gear").onclick = openSettings;
+function openSettings() {
+  fetch("/settings").then((r) => r.json()).then((d) => {
+    CUR = d.settings; OPT = d.options; NEWOK = d.new_tables;
+    S = JSON.parse(JSON.stringify(CUR));
+    S.styles = S.styles.map((x) => (x === null ? "none" : x));
+    renderSettings(); $("settings").style.display = "flex";
+  });
+}
+function closeSettings() { $("settings").style.display = "none"; }
+const structural = () => ["mode", "players", "seat", "site", "stakes"].some((k) => S[k] !== CUR[k]);
+function sel(options, value, onchange) {
+  const e = el("select"); options.forEach(([v, lab]) => { const o = el("option", "", lab); o.value = v; if (String(v) === String(value)) o.selected = true; e.append(o); });
+  e.onchange = () => onchange(e.value); return e;
+}
+function lab(text, ctl) { const l = el("label"); l.append(document.createTextNode(text), ctl); return l; }
+function resize(n) {
+  while (S.stacks.length < n) S.stacks.push(S.stacks[S.stacks.length - 1] || 100);
+  while (S.styles.length < n) S.styles.push("random");
+  S.stacks.length = n; S.styles.length = n; if (S.seat > n) S.seat = n;
+}
+function renderSettings() {
+  const P = $("spanel"); P.innerHTML = "";
+  P.append(el("h2", "", "Table settings"));
+  P.append(el("div", "sub", "Styles, stacks and the delay change from the next hand on this table. Players, your seat, site, stakes or mode start a new table."));
+  const g = el("fieldset"); g.append(el("legend", "", "Table (changing these starts a new table)"));
+  const r = el("div", "row");
+  r.append(lab("Mode ", sel([["practice", "practice: stacks reset each hand"], ["session", "session: stacks carry over, busted players rebuy"]], S.mode, (v) => { S.mode = v; renderSettings(); })));
+  r.append(lab("Players ", sel([...Array(9)].map((_, k) => [k + 2, k + 2]), S.players, (v) => { S.players = +v; resize(S.players); renderSettings(); })));
+  r.append(lab("Your seat ", sel([...Array(S.players)].map((_, k) => [k + 1, k + 1]), S.seat, (v) => { S.seat = +v; renderSettings(); })));
+  r.append(lab("Site ", sel(OPT.sites.map((x) => [x, x]), S.site, (v) => { S.site = v; renderSettings(); })));
+  r.append(lab("Stakes ", sel(OPT.stakes.map((x) => [x, x.replace("NLH", "NL")]), S.stakes, (v) => { S.stakes = v; renderSettings(); })));
+  g.append(r); P.append(g);
+  const f = el("fieldset"); f.append(el("legend", "", S.mode === "session" && !structural() ? "Seats (stacks: chips each player has now; a changed stack is also their rebuy)" : "Seats (stacks in big blinds)"));
+  const tb = el("table");
+  const styleOpts = [["random", STYLE_LABEL.random], ...OPT.styles.map((x) => [x, x]), ["none", STYLE_LABEL.none]];
+  for (let k = 0; k < S.players; k++) {
+    const tr = el("tr"); const you = k + 1 === S.seat;
+    tr.append(el("td", "", you ? `Seat ${k + 1} (you)` : `Seat ${k + 1}`));
+    const td1 = el("td"); if (!you) td1.append(sel(styleOpts, S.styles[k], (v) => { S.styles[k] = v; renderSettings(); })); else td1.append(el("span", "note", "you"));
+    const num = el("input"); num.type = "number"; num.min = 1; num.max = 10000; num.step = "any"; num.value = S.stacks[k];
+    num.onchange = () => { S.stacks[k] = +num.value; renderSettings(); };
+    const td2 = el("td"); td2.append(num, document.createTextNode(" bb"));
+    if (!structural() && !you && S.styles[k] !== (CUR.styles[k] === null ? "none" : CUR.styles[k])) td2.append(el("span", "note", "  new player sits down"));
+    tr.append(td1, td2); tb.append(tr);
+  }
+  f.append(tb);
+  const all = el("div", "row"); all.style.marginTop = "8px";
+  const an = el("input"); an.type = "number"; an.min = 1; an.max = 10000; an.step = "any"; an.value = 100;
+  const ab = el("button", "small", "Set every stack"); ab.onclick = () => { S.stacks = S.stacks.map(() => +an.value); renderSettings(); };
+  const as = el("button", "small", "Every opponent: "); const asel = sel(styleOpts, "random", () => {});
+  as.onclick = () => { S.styles = S.styles.map((x, k) => (k + 1 === S.seat ? x : asel.value)); renderSettings(); };
+  all.append(an, el("span", "note", "bb"), ab, as, asel); f.append(all); P.append(f);
+  const o = el("fieldset"); o.append(el("legend", "", "Pace"));
+  const dl = el("input"); dl.type = "range"; dl.min = 0; dl.max = 2; dl.step = 0.1; dl.value = S.delay;
+  const dv = el("span", "note", `${S.delay} s between opponents' actions`);
+  dl.oninput = () => { S.delay = +dl.value; dv.textContent = `${S.delay} s between opponents' actions`; };
+  o.append(el("div", "row")); o.lastChild.append(dl, dv); P.append(o);
+  const big = S.stacks.some((v) => v > 250), bad = S.stacks.some((v) => !(v >= 1 && v <= 10000));
+  P.append(el("div", "warn", bad ? "Stacks must be 1 to 10000 big blinds." : big ? "Stacks over 250 bb are deeper than almost all real 2009 stacks: the model extrapolates there." : ""));
+  const err = el("div", "err"); err.id = "serr"; P.append(err);
+  const b = el("div", "btns");
+  const ap = el("button", "call", "Apply from next hand"); ap.disabled = structural() || bad;
+  ap.title = structural() ? "players, seat, site, stakes or mode changed: start a new table" : "";
+  ap.onclick = () => post({ styles: S.styles.map((x) => (x === "none" ? null : x)), stacks: S.stacks, delay: S.delay });
+  const nt = el("button", "raise", "Start new table"); nt.disabled = bad || !NEWOK;
+  nt.onclick = () => {
+    if (phase !== "over" && !confirm("End this session and start a new table? (a hand in progress is not counted; this session's hands stay saved)")) return;
+    post({ action: "new", settings: Object.assign({}, S, { styles: S.styles.map((x) => (x === "none" ? null : x)) }) });
+  };
+  const cn = el("button", "small", "Cancel"); cn.onclick = closeSettings;
+  b.append(ap, nt, cn);
+  if (structural()) b.append(el("span", "note", "Table settings changed: start a new table to use them."));
+  P.append(b);
+}
+function post(body) {
+  $("serr").textContent = "";
+  fetch("/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    .then((r) => r.json()).then((d) => {
+      if (!d.ok) { $("serr").textContent = d.error || "not applied"; return; }
+      closeSettings();
+      const msg = d.changes && d.changes.length ? d.changes.join("; ") : "no changes";
+      const log = $("log"); log.append(el("div", "dim", (body.action === "new" ? "" : "settings (from the next hand): ") + msg)); log.scrollTop = log.scrollHeight;
+      lastKey = ""; schedule(100);
+    }).catch(() => { $("serr").textContent = "could not reach the server"; });
+}
 poll();
+if (new URLSearchParams(location.search).has("settings")) openSettings();     // /?settings opens the panel
 </script>
 </body>
 </html>

@@ -40,6 +40,11 @@ HELP = """  f / fold          fold                          c / check / call   c
   help              this text                                       quit      end the session"""
 
 
+RANDOM = "random"                      # a seat's style drawn at random by real share, hidden until the end
+MIN_BB, MAX_BB = 1.0, 10000.0
+STYLE_NAMES = list(json.loads((Path(__file__).parent / "styles.json").read_text())["styles"])
+
+
 def _labels(n: int) -> list[str]:
     """Positions in PHH order as the API names them (heads-up: p1 is the big blind)."""
     return ["BB", "BTN/SB"] if n == 2 else position_labels(n)
@@ -55,13 +60,14 @@ class _Table(Table):
     carry = False
 
     def hand_stacks(self) -> list[float]:
+        start = [self.start.get(name, self.stack) for name in self.order]     # each player's starting / rebuy stack
         if not self.carry:
-            return super().hand_stacks()
+            return start
         out = []
-        for name in self.order:
-            v = self.bank.get(name, self.stack)
+        for name, s0 in zip(self.order, start):
+            v = self.bank.get(name, s0)
             if v <= 0:
-                v = self.stack
+                v = s0
                 self.rebuys[name] = self.rebuys.get(name, 0) + 1
                 self.rebought.append(name)
             out.append(v)
@@ -69,11 +75,19 @@ class _Table(Table):
 
 
 class Practice:
-    def __init__(self, P, n: int = 6, seat: int = 1, site: str = "PS", stakes: str = "100NLH", stack_bb: float = 100,
-                 styles: list[str | None] | None = None, carry: bool = False, seed: int | None = None,
-                 inp=None, out=None, save: str | Path | None = None):
+    def __init__(self, P, n: int = 6, seat: int = 1, site: str = "PS", stakes: str = "100NLH",
+                 stack_bb: float | list[float] = 100, styles: list[str | None] | None = None, carry: bool = False,
+                 seed: int | None = None, inp=None, out=None, save: str | Path | None = None):
+        """stack_bb: one starting stack for everyone or one per seat (seat 1 first), in big blinds. styles: per seat,
+        a style name, None (a player with no history) or RANDOM (a real-share draw, revealed at the end); None = all
+        RANDOM. Your seat's entry is ignored."""
         if not 2 <= n <= 10 or not 1 <= seat <= n:
             raise ValueError(f"--seat must be 1..{n} and --players 2..10")
+        stacks_bb = [float(v) for v in stack_bb] if isinstance(stack_bb, list | tuple) else [float(stack_bb)] * n
+        if len(stacks_bb) != n:
+            raise ValueError(f"give {n} stacks (one per seat), got {len(stacks_bb)}")
+        if not all(MIN_BB <= v <= MAX_BB for v in stacks_bb):
+            raise ValueError(f"stacks must be {MIN_BB:g} to {MAX_BB:g} big blinds")
         warnings.filterwarnings("ignore", message="A card being dealt", category=UserWarning)
         self.P, self.n, self.seat, self.carry = P, n, seat, carry
         self.inp = inp or (lambda prompt: input(prompt))            # looked up at call time (tests patch input)
@@ -81,28 +95,127 @@ class Practice:
         self.rng = np.random.default_rng(seed)
         pop = P.population["by_site_stakes"].get(f"{site}|{stakes}", P.population["overall_median"])
         self.history = History(pop)
-        self.hidden = styles is None
-        if styles is None:                                      # a realistic table: styles by their real share
-            data = json.loads((Path(__file__).parent / "styles.json").read_text())["styles"]
-            names = list(data)
-            w = np.array([data[s]["hand_share"] for s in names])
-            styles = [str(self.rng.choice(names, p=w / w.sum())) for _ in range(n)]
-        styles = list(styles)
+        styles = [RANDOM] * n if styles is None else list(styles)
+        if len(styles) != n:
+            raise ValueError(f"give {n} styles (one per seat), got {len(styles)}")
+        bad = [x for x in styles if x not in (None, RANDOM) and x not in STYLE_NAMES]
+        if bad:
+            raise ValueError(f"unknown style {bad[0]!r} (styles: {', '.join(STYLE_NAMES)})")
+        self.hidden_seats = {k for k, x in enumerate(styles) if x == RANDOM and k != seat - 1}   # revealed at the end
+        styles = [self.random_style() if x == RANDOM else x for x in styles]      # (same draws as before: seeds repeat)
         styles[seat - 1] = None
         self.styles = styles
         used = [s for s in styles if s]
         profiles = Profiles.from_styles(used, site, stakes) if used else None
         index = {s: k for k, s in enumerate(profiles.player)} if profiles is not None else {}
         seat_profiles = [index[s] if s else None for s in styles] if profiles is not None else None
-        self.t = _Table(0, n, site, stakes, stack_bb, np.random.default_rng(self.rng.integers(2 ** 32)),
+        self.t = _Table(0, n, site, stakes, stacks_bb[seat - 1], np.random.default_rng(self.rng.integers(2 ** 32)),
                         self.history, profiles, False, seat_profiles)
         self.t.carry, self.t.bank, self.t.rebuys, self.t.rebought = carry, {}, {}, []
+        self.t.start = {name: round(v * self.t.bb, 2) for name, v in zip(self.t.names, stacks_bb)}
+        self.site, self.stakes, self.changes = site, stakes, None
         self.seat_of = {name: k + 1 for k, name in enumerate(self.t.names)}
         self.hero = self.t.names[seat - 1]
         self.hands, self.net, self.bb = 0, 0.0, self.t.bb
         self.ev0 = {k: v.copy() for k, v in self.history.ev.items()}     # styles' seeded counts: not this session
         self.nets: dict[str, float] = {}
         self.save = Path(save) if save else None
+
+    @property
+    def hidden(self) -> bool:
+        return bool(self.hidden_seats)
+
+    def random_style(self) -> str:
+        """A real-data style drawn by its share of 6-max hands (a realistic table)."""
+        data = json.loads((Path(__file__).parent / "styles.json").read_text())["styles"]
+        names = list(data)
+        w = np.array([data[s]["hand_share"] for s in names])
+        return str(self.rng.choice(names, p=w / w.sum()))
+
+    # ------------------------------------------------------------------ settings (browser panel)
+    def settings(self) -> dict:
+        """The table as settings: per seat (seat 1 first) the style (RANDOM while hidden, None = no history; your
+        seat None) and the stack in bb (practice: the starting stack; session: the chips the player has now)."""
+        t = self.t
+        stacks = []
+        for name in t.names:
+            v = t.bank.get(name, t.start[name]) if self.carry else t.start[name]
+            stacks.append(round(v / t.bb, 2))
+        styles = [None if k == self.seat - 1 else RANDOM if k in self.hidden_seats else s
+                  for k, s in enumerate(self.styles)]
+        if self.changes:                                         # queued for the next hand: shown as already set
+            for k, x in self.changes[0].items():
+                styles[k] = x
+            for k, v in self.changes[1].items():
+                stacks[k] = v
+        return {"mode": "session" if self.carry else "practice", "players": self.n, "seat": self.seat,
+                "site": self.site, "stakes": self.stakes, "stacks": stacks, "styles": styles}
+
+    def queue_changes(self, styles: list | None = None, stacks: list | None = None) -> list[str]:
+        """Changes that apply from the next hand (now, if between hands): a seat whose style changes gets a new
+        player of that style (stats and results start fresh, as when someone new sits down); a changed stack is that
+        player's starting / rebuy stack (session: also their chips now). Returns what will change, in words."""
+        cur = self.settings()                                    # includes changes already queued
+        new_styles, new_stacks = {}, {}
+        if styles is not None:
+            if len(styles) != self.n:
+                raise ValueError(f"give {self.n} styles")
+            for k, x in enumerate(styles):
+                if k == self.seat - 1 or x == cur["styles"][k]:
+                    continue
+                if x not in (None, RANDOM) and x not in STYLE_NAMES:
+                    raise ValueError(f"unknown style {x!r}")
+                new_styles[k] = x
+        if stacks is not None:
+            if len(stacks) != self.n:
+                raise ValueError(f"give {self.n} stacks")
+            for k, v in enumerate(stacks):
+                v = float(v)
+                if not MIN_BB <= v <= MAX_BB:
+                    raise ValueError(f"stacks must be {MIN_BB:g} to {MAX_BB:g} big blinds")
+                if abs(v - cur["stacks"][k]) >= 0.005:
+                    new_stacks[k] = v
+        prev = self.changes or ({}, {})
+        self.changes = ({**prev[0], **new_styles}, {**prev[1], **new_stacks})
+        words = [f"Seat {k + 1}: a new {'player (style hidden)' if x == RANDOM else (x + ' player') if x else 'player with no history'}"
+                 for k, x in sorted(new_styles.items())]
+        words += [f"{'You' if k == self.seat - 1 else f'Seat {k + 1}'}: stack {_fmt(v)} bb"
+                  for k, v in sorted(new_stacks.items())]
+        return words
+
+    def apply_changes(self) -> None:
+        """Apply queued changes (engine thread, before a hand starts)."""
+        if not self.changes:
+            return
+        new_styles, new_stacks = self.changes
+        self.changes = None
+        t = self.t
+        for k, x in new_styles.items():
+            if x == RANDOM:
+                self.hidden_seats.add(k)
+                x = self.random_style()
+            else:
+                self.hidden_seats.discard(k)
+            self.styles[k] = x
+        if new_styles:
+            used = [s for s in self.styles if s]
+            profiles = Profiles.from_styles(used, self.site, self.stakes) if used else None
+            index = {s: j for j, s in enumerate(profiles.player)} if profiles is not None else {}
+            t.profiles, t.seat_profiles = profiles, [index[s] if s else None for s in self.styles]
+            for k in new_styles:
+                old = t.names[k]
+                t._seat(k)                                       # a new player (new name, fresh stats) takes the seat
+                self.seat_of[t.names[k]] = k + 1
+                t.start[t.names[k]] = t.start.pop(old)
+                t.bank.pop(old, None)
+                shown = "style hidden" if k in self.hidden_seats else (self.styles[k] or "no history")
+                self.out(f"Seat {k + 1}: a new player sits down ({shown})")
+        for k, v in new_stacks.items():
+            name = t.names[k]
+            t.start[name] = round(v * t.bb, 2)
+            if self.carry:
+                t.bank[name] = t.start[name]
+            self.out(f"{'Your' if name == self.hero else f'Seat {k + 1}'} stack is now {_fmt(v)} bb")
 
     # ------------------------------------------------------------------ display
     def who(self, i: int) -> str:
@@ -159,6 +272,7 @@ class Practice:
                 "seat": k + 1, "you": mine, "position": labels[i], "stack": float(st.stacks[i]),
                 "bet": float(st.bets[i]), "folded": not st.statuses[i], "to_act": st.actor_index == i,
                 "button": i == self.n - 1, "net": self.nets.get(name, 0.0),
+                "style": None if mine else "?" if k in self.hidden_seats else (self.styles[k] or "no history"),
                 "cards": t.holes[i] if mine or i in shown else None})
         out["board"] = [repr(c[0]) if isinstance(c, list) else repr(c) for c in st.board_cards]
         out["pot"] = float(st.total_pot_amount)
@@ -192,7 +306,8 @@ class Practice:
         for k, name in enumerate(self.t.names):
             r = self.rates(name)
             who = "You   " if name == self.hero else f"Seat {k + 1}"
-            st = "-" if name == self.hero else (self.styles[k] or "no history") if reveal else "?"
+            st = "-" if name == self.hero else "?" if not reveal and k in self.hidden_seats else \
+                (self.styles[k] or "no history")
             L.append(f"  {who}   {st:17} {r['hands']:6d}  {pct(r['vpip'])} {pct(r['pfr'])} {pct(r['threebet'])}  "
                      f"{af(r['af'])}  {self.nets.get(name, 0.0):+8.2f}")
         return L
@@ -211,7 +326,7 @@ class Practice:
         self.out(f"  {self.hands} hands, you {self.net:+.2f} ({self.net / self.bb:+.1f} bb, {bb100:+.1f} bb/100)"
                  + (f", your rebuys {self.t.rebuys.get(self.hero, 0)}" if self.carry else ""))
         if not final and self.hands:
-            for line in self.stats_lines(reveal=not self.hidden):
+            for line in self.stats_lines(reveal=False):
                 self.out(line)
         if final:
             if self.carry and any(v for k, v in self.t.rebuys.items() if k != self.hero):
@@ -295,12 +410,13 @@ class Practice:
     def play_hand(self) -> bool:
         """Play one hand. False if you quit during it (the hand is abandoned and not counted)."""
         t, P = self.t, self.P
+        self.apply_changes()
         t.rebought = []
         t.start_hand()
         self.out("")
         for name in t.rebought:
             self.out(("You bust and rebuy" if name == self.hero else f"Seat {self.seat_of[name]} busted and rebuys")
-                     + f" for {_fmt(t.stack)}")
+                     + f" for {_fmt(t.start.get(name, t.stack))}")
         h = t.order.index(self.hero)
         self.out(f"Hand {self.hands + 1}: you are seat {self.seat} ({_labels(self.n)[h]}), stack {_fmt(t.stacks[h])}"
                  f", cards {_cards(t.holes[h])}")
@@ -376,10 +492,15 @@ class Practice:
                 with open(review_path(self.save), "a") as f:
                     f.writelines(json.dumps(r) + "\n" for r in review)
 
+    def stacks_text(self) -> str:
+        v = [self.t.start[name] for name in self.t.names]
+        return _fmt(v[0]) if len(set(v)) == 1 else \
+            "/".join(_fmt(x / self.bb) for x in v) + " bb (seat 1 first)"
+
     def run(self) -> int:
         mode = "session: stacks carry over, busted players rebuy" if self.carry else "practice: stacks reset each hand"
         self.out(f"{self.n} players, {self.t.stakes} ({self.t.site}), blinds {_fmt(self.t.sb)}/{_fmt(self.bb)}, "
-                 f"stacks {_fmt(self.t.stack)} ({mode}). You are seat {self.seat}. 'help' for commands.")
+                 f"stacks {self.stacks_text()} ({mode}). You are seat {self.seat}. 'help' for commands.")
         while True:
             if not self.play_hand():
                 break

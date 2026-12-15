@@ -38,6 +38,8 @@ python -m poker_player.cli session --players 6 --seat 4    # same, stacks carry 
 python -m poker_player.cli play --load sessions/X.phhs --hand 3   # step through a saved hand: next, goto K, end
 python -m poker_player.cli stats    # all saved sessions: results, your stats, by position, spots you were often rare
 python -m poker_player.cli practice --web    # play in the browser: http://127.0.0.1:8765 (session --web too)
+#   in the page, ⚙ Table settings: seat styles, stacks, pace (next hand) or players / seat / site / stakes / mode
+#   (new table); the last settings are kept in sessions/web_settings.json, options typed on the command line win
 python -m poker_player.cli stats --web       # browser: result chart, your stats, by position, leaks, hand replays
 ```
 
@@ -85,7 +87,7 @@ The rest of this README is the project's working notes (decisions, experiments, 
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 143 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 144 tests should pass (API tests skip without models/).
 - Lint: `ruff check .` (settings in ruff.toml; also in pre-commit and the GitHub run). No `ruff format`.
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
@@ -876,4 +878,18 @@ The rest of this README is the project's working notes (decisions, experiments, 
   `cli stats` output unchanged, now also expands quoted patterns); replay_steps is built from pokerkit's states.
   Fixed on the way: a quick second click could be refused (the old prompt stayed visible until the engine woke;
   Bridge.send now clears it at once). Checked with headless Chrome screenshots of both tabs on 56 saved hands.
+- Table settings in the browser (2026-12-15, user request; Practice.settings / queue_changes / apply_changes,
+  web.Game, cli._web_practice, tests/test_web.py::test_table_settings_from_the_page). The ⚙ panel edits the table
+  without restarting the command. Same table, from the next hand (a hand in progress is never changed): each seat's
+  style (a real-data style, random = drawn by real share and hidden until the end, or no history), each seat's stack
+  in bb (practice: starting stack; session: the chips they have now, also their rebuy) and the pace. A changed style
+  is a NEW player in that seat (fresh stats and results), as when someone sits down; a style is not switched on a
+  player mid-history. Players, your seat, site, stakes or mode start a new table: the session ends (summary in the
+  log, its hands saved), the new one gets its own save file; bad settings are refused and the table goes on.
+  Practice now takes a stack per seat and per-seat random styles (seeded deals unchanged: random styles are drawn
+  in the same order as before); seats show their style (or "style hidden") under the name. Settings are remembered
+  in sessions/web_settings.json; `practice --web` starts from them unless options are typed (`session` / `practice`
+  always sets the mode). `/?settings` opens the panel. Fixed on the way: every click started an extra polling loop
+  (requests grew over a session); now one loop. Checked: HTTP test (changes, refusals, new table, remembered file),
+  a headless Chrome screenshot of the panel, and the real CLI (new table over HTTP, Ctrl-C summary).
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

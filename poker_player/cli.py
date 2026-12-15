@@ -32,6 +32,7 @@ import argparse
 import json
 import sys
 from collections import Counter
+from pathlib import Path
 
 from poker_player.explain import explain, format_explain
 from poker_player.features import SITES, STAKES
@@ -423,6 +424,67 @@ def cmd_play(a, P: Predictor) -> int:
                                      " ".join(m.strip() for m in msg.splitlines()[1:3])))
 
 
+WEB_SETTINGS = Path("sessions/web_settings.json")
+
+
+def _web_practice(a, P, styles, save, argv) -> int:
+    """practice / session --web: start from the last settings used in the browser (options typed on the command
+    line win), and let the page start new tables (each with its own save file)."""
+    import datetime
+
+    from poker_player.practice import RANDOM, Practice
+    from poker_player.web import Bridge, serve
+
+    given = {t.split("=")[0] for t in (argv if argv is not None else sys.argv[1:]) if t.startswith("--")}
+    s = {}
+    if WEB_SETTINGS.exists():
+        try:
+            s = json.loads(WEB_SETTINGS.read_text())
+        except (OSError, ValueError):
+            s = {}
+    cfg = {"mode": a.cmd, "players": a.players, "seat": a.seat, "site": a.site, "stakes": a.stakes,
+           "stacks": [a.stack] * a.players, "styles": styles or [RANDOM] * a.players, "delay": a.delay}
+    for key, opts in [("players", ["--players"]), ("seat", ["--seat"]), ("site", ["--site"]),
+                      ("stakes", ["--stakes"]), ("delay", ["--delay"]), ("stacks", ["--stack", "--players"]),
+                      ("styles", ["--style", "--styles", "--players"])]:
+        if key in s and not given & set(opts):
+            cfg[key] = s[key]
+    if cfg["seat"] > cfg["players"] or len(cfg["stacks"]) != cfg["players"] or len(cfg["styles"]) != cfg["players"]:
+        cfg.update(seat=min(cfg["seat"], cfg["players"]))
+        cfg["stacks"] = (cfg["stacks"] + [a.stack] * cfg["players"])[:cfg["players"]]
+        cfg["styles"] = (cfg["styles"] + [RANDOM] * cfg["players"])[:cfg["players"]]
+    folder = Path(save).parent if save else None
+    first = [True]
+
+    def factory(c: dict, inp, out) -> Practice:
+        n = int(c["players"])
+        if c.get("mode") not in ("practice", "session"):
+            raise ValueError("mode must be practice or session")
+        if folder is None:
+            path = None
+        elif first[0]:
+            path = save
+        else:
+            stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+            path = folder / f"{stamp}-{c['mode']}.phhs"
+            k = 2
+            while path.exists():
+                path = folder / f"{stamp}-{k}-{c['mode']}.phhs"
+                k += 1
+        pr = Practice(P, n, int(c["seat"]), str(c["site"]), str(c["stakes"]), [float(v) for v in c["stacks"]],
+                      list(c["styles"]), carry=c["mode"] == "session",
+                      seed=a.seed if first[0] else None,             # --seed repeats the first table only
+                      save=path, inp=inp, out=out)
+        first[0] = False
+        return pr
+
+    bridge = Bridge(float(cfg["delay"]))
+    pr = factory(cfg, bridge.inp, bridge.out)
+    if s and not given & {"--players", "--seat", "--site", "--stakes", "--stack", "--style", "--styles"}:
+        print(f"Using the last browser settings ({WEB_SETTINGS}); change them on the page.", file=sys.stderr)
+    return serve(pr, bridge, a.port, open_browser=not a.no_browser, factory=factory, settings_path=WEB_SETTINGS)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m poker_player.cli", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -527,11 +589,7 @@ def main(argv=None) -> int:
                 stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
                 save = a.save or f"sessions/{stamp}-{a.cmd}.phhs"
             if a.web:
-                from poker_player.web import Bridge, serve
-                bridge = Bridge(a.delay)
-                pr = Practice(P, a.players, a.seat, a.site, a.stakes, a.stack, styles, carry=a.cmd == "session",
-                              seed=a.seed, save=save, inp=bridge.inp, out=bridge.out)
-                return serve(pr, bridge, a.port, open_browser=not a.no_browser)
+                return _web_practice(a, P, styles, save, argv)
             return Practice(P, a.players, a.seat, a.site, a.stakes, a.stack, styles, carry=a.cmd == "session",
                             seed=a.seed, save=save).run()
         except ValueError as e:
