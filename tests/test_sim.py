@@ -135,3 +135,20 @@ def test_profile_history_is_a_random_subset_of_real_hands(tmp_path):
         assert E[c].mean() == pytest.approx(0.1 * ev[c], rel=0.05)
     assert (E.f3b_opp == 0).mean() > 0.005                                     # small samples really can be empty
     assert prof.history(0, 0.0, rng)[0].sum() == 0 and prof.history(0, 1.0, rng)[0][0] == 1000
+
+
+def test_blinds_follow_the_real_stakes():
+    """Small blind = half the big blind, except 25NL: $0.10/$0.25 on every site in the data (FTP, PS, PTY)."""
+    import numpy as np
+
+    from poker_player.cli import _default_sb
+    from poker_player.sim import Table, stakes_big_blind, stakes_small_blind
+    assert (stakes_small_blind("25NLH"), stakes_big_blind("25NLH")) == (0.10, 0.25)
+    assert [stakes_small_blind(s) for s in ("50NLH", "100NLH", "1000NLH")] == [0.25, 0.5, 5.0]
+    t = Table(0, 6, "PS", "25NLH", 100, np.random.default_rng(0))
+    t.start_hand()
+    assert sorted(float(b) for b in t.st.bets)[-2:] == [0.10, 0.25]           # posted blinds
+    a = type("A", (), {"bb": 1.0, "stakes": "25NLH"})()
+    assert abs(_default_sb(a) - 0.4) < 1e-12
+    a.stakes = "100NLH"
+    assert _default_sb(a) == 0.5

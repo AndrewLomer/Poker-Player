@@ -120,11 +120,17 @@ def _seat_styles(a, n: int) -> list[str | None]:
     return st
 
 
+def _default_sb(a) -> float:
+    """Small blind in --bb units with the stakes' real ratio (bb/2; 25NL 0.4 bb: $0.10/$0.25)."""
+    from poker_player.sim import stakes_big_blind, stakes_small_blind
+    return a.bb * stakes_small_blind(a.stakes) / stakes_big_blind(a.stakes)
+
+
 def _base(a) -> dict:
     players = [{"stack": s} for s in a.stacks] if a.stacks else [{"stack": a.stack}] * a.players
     players = [dict(p, stats=style_stats(x, a.site, a.stakes), style=x) if x else dict(p)
                for p, x in zip(players, _seat_styles(a, len(players)))]
-    return dict(site=a.site, stakes=a.stakes, big_blind=a.bb, small_blind=a.sb if a.sb is not None else a.bb / 2,
+    return dict(site=a.site, stakes=a.stakes, big_blind=a.bb, small_blind=a.sb if a.sb is not None else _default_sb(a),
                 ante=a.ante, players=players)
 
 
@@ -496,7 +502,7 @@ def main(argv=None) -> int:
     common.add_argument("--stacks", type=lambda s: [_stack(x) for x in s.split(",")],
                         help="per-player stacks, p1 first ('?' = unknown, IPN only)")
     common.add_argument("--bb", type=float, default=1.0, help="big blind (chips)")
-    common.add_argument("--sb", type=float, default=None, help="small blind (default bb/2)")
+    common.add_argument("--sb", type=float, default=None, help="small blind (default bb/2; 25NL: 0.4 x bb, as $0.10/$0.25)")
     common.add_argument("--ante", type=float, default=0.0)
     common.add_argument("--site", default="PS", choices=SITES, help="PS PokerStars, FTP Full Tilt, IPN iPoker, ONG "
                         "Ongame, PTY Party, ABS Absolute (default PS)")

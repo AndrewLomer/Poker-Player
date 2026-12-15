@@ -87,7 +87,7 @@ The rest of this README is the project's working notes (decisions, experiments, 
 - Work happens in WSL (Ubuntu), not the Windows copy at C:\Users\andre\Poker-Player.
 - Conda env: `poker` (Python 3.12, conda-forge). `conda activate poker` before anything.
 - GPU: RTX 5060 Laptop (8 GB, Blackwell) -> torch must be a cu128+ build (in environment.yml).
-- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 144 tests should pass (API tests skip without models/).
+- Tests: `pytest` from the project root (pytest.ini sets pythonpath). 145 tests should pass (API tests skip without models/).
 - Lint: `ruff check .` (settings in ruff.toml; also in pre-commit and the GitHub run). No `ruff format`.
 - RAM is limited (~16-24 GB in WSL): never load the full decisions table into pandas. Read only
   needed columns, file by file; text -> category, numbers -> float32.
@@ -892,4 +892,10 @@ The rest of this README is the project's working notes (decisions, experiments, 
   always sets the mode). `/?settings` opens the panel. Fixed on the way: every click started an extra polling loop
   (requests grew over a session); now one loop. Checked: HTTP test (changes, refusals, new table, remembered file),
   a headless Chrome screenshot of the panel, and the real CLI (new table over HTTP, Ctrl-C summary).
+- 25NL small blind (2026-12-15, user request): the simulator / practice table and the play / predict default used
+  half the big blind at every stake, so 25NL posted $0.125 (shown 0.12). The raw data (2 files per folder, all 38
+  folders) has bb/2 at every stake except 25NL: $0.10/$0.25 on FTP, PS and PTY. Now sim.stakes_small_blind
+  (25NL 0.10, else bb/2) sets Table.sb, and play / predict default --sb to the same ratio (25NL: 0.4 x --bb).
+  Test: tests/test_sim.py::test_blinds_follow_the_real_stakes. Not rerun: the PS 25NL simulator report
+  (reports/sim, 2026-12-12) was made with a $0.125 small blind (+25% on one blind; small effect expected).
 - Full to-do list lives in a Claude Sheet (task IDs like 3.5, 4.2 refer to it).

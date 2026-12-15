@@ -54,6 +54,11 @@ def stakes_big_blind(stakes: str) -> float:
     return int(stakes.removesuffix("NLH")) / 100
 
 
+def stakes_small_blind(stakes: str) -> float:
+    """The small blind in dollars as in the data: half the big blind, except 25NL ($0.10/$0.25 on every site)."""
+    return 0.10 if stakes == "25NLH" else stakes_big_blind(stakes) / 2
+
+
 def _fmt(v: float) -> str:
     return f"{v:.2f}".rstrip("0").rstrip(".")
 
@@ -203,7 +208,7 @@ class Table:
                  seat_profiles: list[int] | None = None):
         self.tid, self.n, self.site, self.stakes, self.rng = tid, n, site, stakes, rng
         self.bb = stakes_big_blind(stakes)
-        self.sb = self.bb / 2
+        self.sb = stakes_small_blind(stakes)
         self.stack = stack_bb * self.bb
         self.history, self.profiles = history, profiles
         if real_stacks and not (profiles is not None and profiles.stacks):
